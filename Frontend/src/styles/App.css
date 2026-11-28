@@ -957,7 +957,12 @@ h2 {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .btn {
+    /* Only the stacked action groups go full width. Header, pagination and
+       panel buttons keep their natural size, or they would squeeze the
+       headings next to them. */
+    .actions .btn,
+    .auth-form .btn,
+    .dialog-actions .btn {
         width: 100%;
     }
 
@@ -977,5 +982,595 @@ h2 {
     .file-item-actions .btn {
         flex: 1;
         min-width: 0;
+    }
+}
+
+/* ============================================================
+   Multi-user application shell, navigation, auth and dashboard
+   ============================================================ */
+
+/* ---------- shell ---------- */
+
+.app-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+.app-shell .app {
+    flex: 1;
+}
+
+/* ---------- site header ---------- */
+
+.site-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+
+    padding: 12px max(28px, calc((100% - 1120px) / 2));
+
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+
+    color: inherit;
+    text-decoration: none;
+}
+
+.brand-mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+
+    width: 34px;
+    height: 34px;
+
+    color: #ffffff;
+    background: var(--primary-bg);
+    border-radius: 10px;
+}
+
+.brand-text {
+    display: grid;
+    line-height: 1.25;
+    min-width: 0;
+}
+
+.brand-text strong {
+    font-size: 0.93rem;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+}
+
+.brand-text small {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.main-nav {
+    display: flex;
+    gap: 4px;
+    margin-left: 10px;
+}
+
+.nav-link {
+    padding: 7px 12px;
+
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+
+    border-radius: 8px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-link:hover {
+    color: var(--ink);
+    background: var(--surface-soft);
+}
+
+.nav-link-active {
+    color: var(--accent-strong);
+    background: var(--blue-50);
+    font-weight: 600;
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+
+    padding: 4px 11px 4px 4px;
+
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+}
+
+.avatar {
+    display: grid;
+    place-items: center;
+    flex: none;
+
+    width: 26px;
+    height: 26px;
+
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #ffffff;
+
+    background: var(--blue-600);
+    border-radius: 50%;
+}
+
+.user-name {
+    max-width: 150px;
+    overflow: hidden;
+
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------- auth pages ---------- */
+
+.auth-page {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    padding: 32px 18px;
+
+    background: linear-gradient(180deg, var(--surface-tint), var(--page) 55%);
+}
+
+.auth-theme {
+    position: fixed;
+    top: 18px;
+    right: 18px;
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 430px;
+    padding: 30px 28px;
+
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+}
+
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+}
+
+.auth-title {
+    margin: 0 0 6px;
+    font-size: 1.45rem;
+    letter-spacing: -0.02em;
+}
+
+.auth-sub {
+    margin: 0 0 22px;
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+.auth-form {
+    display: grid;
+    gap: 15px;
+}
+
+.auth-switch {
+    margin-top: 20px;
+    font-size: 0.85rem;
+    color: var(--muted);
+    text-align: center;
+}
+
+.auth-switch a {
+    color: var(--blue-600);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.auth-switch a:hover {
+    text-decoration: underline;
+}
+
+.text-input {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 12px 11px 38px;
+
+    font: inherit;
+    font-size: 0.9rem;
+    color: var(--ink);
+
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+
+.text-input::placeholder {
+    color: var(--muted-soft);
+}
+
+.btn-block {
+    width: 100%;
+    justify-content: center;
+    margin-top: 2px;
+}
+
+.page-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+
+    min-height: 45vh;
+
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+/* ---------- dashboard ---------- */
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.stat-card {
+    position: relative;
+    display: grid;
+    gap: 2px;
+
+    padding: 18px 20px;
+
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.stat-icon {
+    position: absolute;
+    top: 16px;
+    right: 18px;
+    color: var(--blue-500);
+}
+
+.stat-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.stat-value {
+    font-size: 1.7rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+}
+
+.stat-note {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.upload-stack {
+    display: grid;
+    gap: 20px;
+    margin-bottom: 20px;
+}
+
+.page-head {
+    margin: 4px 0 22px;
+}
+
+.page-head h1 {
+    margin: 0 0 6px;
+    font-size: 1.7rem;
+    letter-spacing: -0.02em;
+}
+
+.page-head p {
+    max-width: 720px;
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--muted);
+}
+
+/* ---------- file toolbar ---------- */
+
+.file-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.search-field {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 200px;
+
+    padding: 0 12px;
+
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+}
+
+.search-field:focus-within {
+    border-color: var(--blue-500);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 0;
+
+    font: inherit;
+    font-size: 0.88rem;
+    color: var(--ink);
+
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+
+.search-input::placeholder {
+    color: var(--muted-soft);
+}
+
+.sort-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sort-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.sort-select {
+    padding: 9px 10px;
+
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--ink);
+
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    cursor: pointer;
+}
+
+.pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.page-info {
+    font-size: 0.82rem;
+    color: var(--muted);
+}
+
+/* ---------- decrypt dialog ---------- */
+
+.dialog-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+
+    display: grid;
+    place-items: center;
+    padding: 18px;
+
+    background: rgba(2, 6, 23, 0.62);
+}
+
+.dialog {
+    width: 100%;
+    max-width: 440px;
+    padding: 22px;
+
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 24px 60px -24px rgba(2, 6, 23, 0.75);
+}
+
+.dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.dialog-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+
+    width: 34px;
+    height: 34px;
+
+    color: var(--blue-600);
+    background: var(--blue-50);
+    border: 1px solid var(--blue-100);
+    border-radius: 10px;
+}
+
+.dialog-head h2 {
+    margin: 0;
+    font-size: 1.05rem;
+}
+
+.dialog-file {
+    margin: 2px 0 0;
+    overflow: hidden;
+
+    font-size: 0.82rem;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dialog-form {
+    display: grid;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+/* ---------- not found ---------- */
+
+.not-found {
+    max-width: 520px;
+    margin: 10vh auto 0;
+    padding: 34px 28px;
+
+    text-align: center;
+
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+}
+
+.not-found-code {
+    display: block;
+
+    font-size: 3rem;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.04em;
+
+    color: var(--blue-500);
+}
+
+.not-found h1 {
+    margin: 10px 0 8px;
+    font-size: 1.4rem;
+}
+
+.not-found p {
+    margin: 0 0 20px;
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+.not-found .btn {
+    display: inline-flex;
+}
+
+/* ---------- responsive additions ---------- */
+
+@media (max-width: 820px) {
+    .site-header {
+        padding-inline: 18px;
+    }
+
+    .main-nav {
+        order: 3;
+        width: 100%;
+        margin-left: 0;
+        overflow-x: auto;
+    }
+
+    .brand-text small {
+        display: none;
+    }
+
+    .user-name {
+        display: none;
+    }
+}
+
+@media (max-width: 620px) {
+    .app {
+        padding: 20px 14px 40px;
+    }
+
+    .site-header {
+        padding-inline: 14px;
+    }
+
+    .auth-card {
+        padding: 24px 20px;
+    }
+
+    .stats-grid {
+        gap: 12px;
+    }
+
+    .stat-value {
+        font-size: 1.45rem;
+    }
+
+    .file-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .sort-field {
+        justify-content: space-between;
+    }
+
+    .dialog {
+        padding: 18px;
+    }
+
+    .dialog-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
     }
 }

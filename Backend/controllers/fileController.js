@@ -1,150 +1,222 @@
-const fs = require("fs/promises");
-const path = require("path");
-
-const { UPLOAD_DIR } = require("../config/upload");
-
-/**
- * A stored file ID is a plain file name inside the uploads folder: one of our
- * random UUID names ending in ".sfs".
- *
- * The check below runs before anything touches the disk. It rejects slashes,
- * backslashes, "..", control characters and every other extension, so a value
- * such as "../server.js" can never be turned into a path.
- */
-const FILE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.sfs$/;
-
-function isSafeFileId(fileId) {
-    return (
-        typeof fileId === "string" &&
-        fileId.length <= 120 &&
-        !fileId.includes("..") &&
-        FILE_ID_PATTERN.test(fileId)
-    );
-}
+const File = require("../models/File");
+const {
+    isValidFileId,
+    validateUploadMetadata
+} = require("../utils/validation");
+const {
+    resolveStoredPath,
+    removeStoredFile,
+    removeUploadedTempFile,
+    storedFileExists
+} = require("../services/storageService");
 
 /**
- * Find one stored file by its ID.
- *
- * The ID from the URL is only ever *compared* with the names that already
- * exist in the uploads folder - it is never joined into a path directly.
- * Returns the full path of the file, or null when it is not stored there.
+ * All file operations are scoped to `req.userId`, which is set from the
+ * verified session cookie. A userId sent by the browser is never used, and
+ * every query filters on the owner.
  */
-async function findStoredFile(fileId) {
-    if (!isSafeFileId(fileId)) {
-        return null;
-    }
 
-    const entries = await fs.readdir(UPLOAD_DIR, { withFileTypes: true });
+const SORT_FIELDS = new Set(["uploadDate", "fileSize", "originalName"]);
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
 
-    const match = entries.find(
-        (entry) =>
-            entry.isFile() &&
-            entry.name === fileId &&
-            entry.name.toLowerCase().endsWith(".sfs")
-    );
+// File-type filter used by the dashboard. Only the extension of the stored
+// display name is used; the encrypted file is never opened.
+const FILE_TYPE_FILTERS = {
+    pdf: ["pdf"],
+    images: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"],
+    text: ["txt", "md", "log", "csv"],
+    documents: ["pdf", "doc", "docx", "odt", "rtf", "ppt", "pptx", "xls", "xlsx", "ods"],
+    audio: ["mp3", "wav", "m4a", "ogg"],
+    video: ["mp4", "mov", "webm", "avi", "mkv"],
+    archives: ["zip", "rar", "7z", "tar", "gz"]
+};
 
-    return match ? path.join(UPLOAD_DIR, match.name) : null;
+function escapeRegex(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
  * POST /api/files/upload
- * Multer has already stored the file and validateEncryptedFile has already
- * checked its header, so this only builds the response.
+ *
+ * Multer has already saved the encrypted bytes and
+ * middleware/validateEncryptedFile.js has checked the SFS1 header.
+ * This stores the metadata and returns it.
  */
-async function uploadFile(req, res) {
+async function uploadFile(req, res, next) {
     if (!req.file) {
-        return res.status(400).json({
-            message: "Please select an encrypted file."
-        });
+        return res.status(400).json({ message: "Please select an encrypted file." });
     }
 
-    res.status(201).json({
-        message: "Encrypted file uploaded successfully!",
-        fileId: req.file.filename,
-        size: req.file.size
-    });
+    try {
+        const metadata = validateUploadMetadata(req.body, req.file.size);
+
+        if (!metadata.ok) {
+            // A rejected upload must not stay on disk.
+            await removeUploadedTempFile(req.file.path);
+            return res.status(400).json({ message: metadata.message });
+        }
+
+        const record = await File.create({
+            userId: req.userId,
+            originalName: metadata.values.originalName,
+            storedName: req.file.filename,
+            fileSize: metadata.values.fileSize,
+            encryptedFileSize: req.file.size,
+            mimeType: metadata.values.mimeType,
+            uploadDate: new Date()
+        });
+
+        return res.status(201).json({
+            message: "Encrypted file uploaded successfully.",
+            file: record.toPublicJSON()
+        });
+    } catch (error) {
+        // If the database write failed, remove the orphaned file.
+        await removeUploadedTempFile(req.file.path);
+        return next(error);
+    }
 }
 
 /**
- * GET /api/files
- * Lists the encrypted files in the uploads folder. Only the random file ID,
- * size and upload time are known to the server.
+ * GET /api/files?q=&sort=&order=&page=&limit=
+ *
+ * Lists only the logged-in user's files, with search, sorting and pagination.
+ * The summary (file count and storage used) covers all of the user's files,
+ * not just the current page.
  */
 async function listFiles(req, res, next) {
     try {
-        const entries = await fs.readdir(UPLOAD_DIR, { withFileTypes: true });
+        const search = typeof req.query.q === "string" ? req.query.q.trim() : "";
+        const sortField = SORT_FIELDS.has(req.query.sort)
+            ? req.query.sort
+            : "uploadDate";
+        const sortDirection = req.query.order === "asc" ? 1 : -1;
 
-        const fileNames = entries
-            .filter(
-                (entry) =>
-                    entry.isFile() && entry.name.toLowerCase().endsWith(".sfs")
-            )
-            .map((entry) => entry.name);
+        const parsedPage = Number.parseInt(req.query.page, 10);
+        const parsedLimit = Number.parseInt(req.query.limit, 10);
 
-        const files = await Promise.all(
-            fileNames.map(async (fileName) => {
-                const stats = await fs.stat(path.join(UPLOAD_DIR, fileName));
+        const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+        const limit =
+            Number.isFinite(parsedLimit) && parsedLimit > 0
+                ? Math.min(parsedLimit, MAX_LIMIT)
+                : DEFAULT_LIMIT;
 
-                // birthtime is not available on every filesystem, mtime is.
-                const uploadedAt = stats.birthtimeMs ? stats.birthtime : stats.mtime;
+        const typeKey =
+            typeof req.query.type === "string"
+                ? req.query.type.trim().toLowerCase()
+                : "";
+        const extensions = FILE_TYPE_FILTERS[typeKey];
 
-                return {
-                    fileId: fileName,
-                    size: stats.size,
-                    uploadedAt: uploadedAt.toISOString()
-                };
-            })
-        );
+        const conditions = [{ userId: req.userId }];
 
-        files.sort(
-            (first, second) =>
-                new Date(second.uploadedAt) - new Date(first.uploadedAt)
-        );
+        if (search) {
+            // A RegExp (not a $regex object) keeps working with Mongoose's
+            // sanitizeFilter option, and the input is escaped first.
+            conditions.push({
+                originalName: new RegExp(escapeRegex(search.slice(0, 100)), "i")
+            });
+        }
 
-        res.status(200).json({
-            message: "Files fetched successfully!",
-            count: files.length,
-            files
+        if (extensions) {
+            conditions.push({
+                originalName: new RegExp(`\\.(${extensions.join("|")})$`, "i")
+            });
+        }
+
+        const filter = conditions.length === 1 ? conditions[0] : { $and: conditions };
+
+        const [records, total, summaryRows] = await Promise.all([
+            File.find(filter)
+                .sort({ [sortField]: sortDirection, _id: sortDirection })
+                .skip((page - 1) * limit)
+                .limit(limit),
+
+            File.countDocuments(filter),
+
+            File.aggregate([
+                { $match: { userId: req.userId } },
+                {
+                    $group: {
+                        _id: null,
+                        totalFiles: { $sum: 1 },
+                        totalOriginalSize: { $sum: "$fileSize" },
+                        totalEncryptedSize: { $sum: "$encryptedFileSize" }
+                    }
+                }
+            ])
+        ]);
+
+        const summaryRow = summaryRows[0] || {
+            totalFiles: 0,
+            totalOriginalSize: 0,
+            totalEncryptedSize: 0
+        };
+
+        return res.status(200).json({
+            message: "Files fetched successfully.",
+            files: records.map((record) => record.toPublicJSON()),
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.max(1, Math.ceil(total / limit))
+            },
+            summary: {
+                totalFiles: summaryRow.totalFiles,
+                totalOriginalSize: summaryRow.totalOriginalSize,
+                totalEncryptedSize: summaryRow.totalEncryptedSize
+            }
         });
     } catch (error) {
-        next(error);
+        return next(error);
     }
 }
 
 /**
  * GET /api/files/:fileId
- * Sends one stored encrypted file back to the browser.
+ *
+ * Sends one encrypted file back to its owner.
+ * Someone else's file is reported as "not found", so the response cannot be
+ * used to confirm that a file id exists.
  */
 async function downloadFile(req, res, next) {
     try {
-        const filePath = await findStoredFile(req.params.fileId);
+        if (!isValidFileId(req.params.fileId)) {
+            return res.status(400).json({ message: "Invalid file ID." });
+        }
 
-        if (!filePath) {
+        const record = await File.findOne({
+            _id: req.params.fileId,
+            userId: req.userId
+        });
+
+        if (!record) {
+            return res.status(404).json({ message: "File not found." });
+        }
+
+        const filePath = resolveStoredPath(record.storedName);
+
+        if (!filePath || !(await storedFileExists(record.storedName))) {
             return res.status(404).json({
-                message: "File not found."
+                message: "File not found in storage. It may have been removed."
             });
         }
 
-        const fileName = path.basename(filePath);
-
-        // res.download sends the file as an attachment, so the browser saves
-        // it instead of trying to display it.
-        //
-        // The headers are set explicitly because Express would guess the type
-        // from the ".sfs" extension (application/vnd.spotfire.sfs). These files
-        // are encrypted bytes, so they must be sent as a generic binary file.
+        // Encrypted bytes are always sent as a generic binary attachment.
+        // The download name is the original name plus .sfs, so the user can
+        // tell their files apart on disk.
         res.download(
             filePath,
-            fileName,
+            `${record.originalName}.sfs`,
             {
                 headers: {
                     "Content-Type": "application/octet-stream",
-                    "X-Content-Type-Options": "nosniff"
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store"
                 }
             },
             (error) => {
-                // A file that disappeared between readdir and download is a real
-                // server error; a cancelled download is not.
                 if (error && !res.headersSent) {
                     next(error);
                 }
@@ -157,49 +229,36 @@ async function downloadFile(req, res, next) {
 
 /**
  * DELETE /api/files/:fileId
- * Deletes one stored encrypted file from the uploads folder.
  *
- * Only a file that is really stored there can be deleted: the ID is validated
- * and then must match an existing ".sfs" entry exactly. There is no way to
- * reach another folder, and the server never deletes anything else.
+ * Removes the stored encrypted file and its metadata, but only for its owner.
  */
 async function deleteFile(req, res, next) {
     try {
-        const fileId = req.params.fileId;
-
-        if (!isSafeFileId(fileId)) {
-            return res.status(400).json({
-                message: "Invalid file ID."
-            });
+        if (!isValidFileId(req.params.fileId)) {
+            return res.status(400).json({ message: "Invalid file ID." });
         }
 
-        const filePath = await findStoredFile(fileId);
+        const record = await File.findOne({
+            _id: req.params.fileId,
+            userId: req.userId
+        });
 
-        if (!filePath) {
-            return res.status(404).json({
-                message: "File not found."
-            });
+        if (!record) {
+            return res.status(404).json({ message: "File not found." });
         }
 
-        try {
-            await fs.unlink(filePath);
-        } catch (error) {
-            // Someone else deleted it a moment ago - still a "not found".
-            if (error.code === "ENOENT") {
-                return res.status(404).json({
-                    message: "File not found."
-                });
-            }
+        // Remove the bytes first: if that fails, the metadata stays, so the
+        // file is still listable instead of silently disappearing.
+        await removeStoredFile(record.storedName);
 
-            throw error;
-        }
+        await File.deleteOne({ _id: record._id, userId: req.userId });
 
-        res.status(200).json({
+        return res.status(200).json({
             message: "Encrypted file deleted.",
-            fileId
+            fileId: record._id.toString()
         });
     } catch (error) {
-        next(error);
+        return next(error);
     }
 }
 

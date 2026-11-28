@@ -1,13 +1,15 @@
 const crypto = require("crypto");
 const fs = require("fs");
-const path = require("path");
 const multer = require("multer");
 
-// Folder where the encrypted .sfs files are stored.
-const UPLOAD_DIR = path.join(__dirname, "..", "uploads");
+const config = require("./env");
+
+// Folder where the encrypted .sfs files are stored. Configurable through
+// STORAGE_DIR so a persistent disk or object storage can be used in deployment.
+const UPLOAD_DIR = config.storageDir;
 
 // Maximum size of one uploaded encrypted file (20 MB).
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_FILE_SIZE = config.maxFileSize;
 
 // The multipart field name the frontend uses.
 const UPLOAD_FIELD_NAME = "encryptedFile";
@@ -30,7 +32,7 @@ const storage = multer.diskStorage({
 function fileFilter(req, file, cb) {
     // The extension check is only a first filter. The real check (the "SFS1"
     // header written by the browser) happens in middleware/validateEncryptedFile.js.
-    const extension = path.extname(file.originalname || "").toLowerCase();
+    const extension = require("path").extname(file.originalname || "").toLowerCase();
 
     if (extension !== ".sfs") {
         const error = new Error("Only encrypted .sfs files are allowed.");

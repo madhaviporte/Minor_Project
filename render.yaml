@@ -1,0 +1,50 @@
+# Render blueprint for the backend.
+#
+# The frontend is deployed separately (Vercel - see Frontend/vercel.json).
+#
+# IMPORTANT about file storage:
+# Render's filesystem is temporary on every plan without a disk. Files written
+# to it are lost on the next deploy or restart. A persistent disk requires a
+# paid instance type; mount it at /var/data and set STORAGE_DIR=/var/data/uploads
+# (the disk block below is commented out because it does not work on the free plan).
+#
+# The code already reads STORAGE_DIR from the environment, so moving to object
+# storage later only means changing the storage service.
+
+services:
+  - type: web
+    name: secure-file-storage-api
+    runtime: node
+    plan: free
+    rootDir: Backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      # MongoDB Atlas connection string. Set it in the Render dashboard.
+      - key: MONGODB_URI
+        sync: false
+
+      # Long random value. Set it in the Render dashboard, never commit it.
+      - key: JWT_SECRET
+        sync: false
+
+      # The deployed frontend URL, e.g. https://your-app.vercel.app
+      # Comma-separate several origins if you use more than one.
+      - key: CLIENT_ORIGIN
+        sync: false
+
+      # Frontend and API are on different sites, so the cookie must be
+      # SameSite=None and Secure.
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: COOKIE_SECURE
+        value: "true"
+
+    # disk:
+    #   name: uploads
+    #   mountPath: /var/data
+    #   sizeGB: 1

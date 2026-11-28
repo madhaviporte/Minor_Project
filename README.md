@@ -1,191 +1,544 @@
 # Secure File Storage
 
-## About the Project
+A small full-stack web application where each registered user gets a private
+space for encrypted files.
 
-Secure File Storage is a college minor project that allows users to store files in encrypted form.
+Files are encrypted **in the browser** before they are uploaded, so the server
+only ever stores encrypted bytes. The server never receives your file contents,
+your encryption password or your encryption key, and it has no way to decrypt
+anything.
 
-The main idea behind this project is to protect files before uploading them to the server. Files are encrypted directly in the browser, so the original file and password are never sent to the backend.
+Each user has an account and can only see, download and delete their own files.
+PostgreSQL/MySQL are not used - the project uses **MongoDB** for accounts and
+file metadata, and the encrypted files themselves are stored on disk.
 
-Users can upload encrypted files, view their stored files, download them when needed, and recover the original file using the correct password.
+---
 
-## Technologies Used
+## Features
 
-- **Frontend:** React.js and Vite
-- **Backend:** Node.js and Express.js
-- **File Upload:** Multer
-- **Encryption:** Web Crypto API
-- **Encryption Algorithm:** AES-256-GCM
-- **Key Derivation:** PBKDF2 with SHA-256
+### Accounts
 
-## How It Works
+- Registration with name, email and password
+- Login and logout
+- Passwords hashed with **bcrypt** (12 rounds) - plain passwords are never stored
+- Session handled with a **JWT in an HttpOnly cookie** (JavaScript cannot read it)
+- Protected pages and protected APIs
+- Duplicate email check and clear validation messages
+- Login and registration rate limiting
+- Dark theme by default, with a light theme switch
 
-1. Select a file from your computer. The application supports different file types.
-2. Enter a password and click **Encrypt & Upload**.
-3. The file is encrypted in the browser and only the encrypted `.sfs` file is uploaded to the server.
-4. After uploading, the file appears in the **My Stored Files** section with its size and upload date.
-5. Click **Download** to get the encrypted file and enter the same password to decrypt it.
-6. The original file is recovered with its original name and content.
-7. If a file is no longer needed, it can be deleted from the server using the Delete option.
+### Files
 
-The application also provides an option to encrypt and download a file without uploading it.
+- Encrypt any file type in the browser (AES-256-GCM, PBKDF2 key derivation)
+- Upload only the encrypted `.sfs` file
+- Per-user file list with search, file-type filter, sorting and pagination
+- Dashboard with your name, number of stored files and encrypted storage used
+- Download the encrypted `.sfs` file, or download and decrypt it in one step
+- Delete a file (with confirmation) - the database record and the stored file are
+  both removed
+- Original filename and content restored after decryption
+- Empty states, loading states and clear success/error messages
+- 20 MB limit per upload, checked in the browser and on the server
 
-## Supported File Types
+### Security
 
-The application can work with different file types because it reads files as raw bytes instead of treating them as text.
+- Only the owner can list, download or delete a file (checked against the
+  session user, never against a user id sent by the browser)
+- Another user's file answers `404 File not found.` so ids cannot be probed
+- ObjectId validation on every file id, plus a strict storage-path check
+- Uploaded files must start with the real SFS1 header, not just end in `.sfs`
+- Helmet security headers, CORS allowlist, origin check for writes (CSRF),
+  JSON body limit, Multer size limit
+- Passwords and password hashes never appear in API responses or logs
 
-Some examples include:
+---
 
-- PDF and Word documents
-- Excel files and CSV
-- JPG, PNG and other images
-- MP3 and WAV audio files
-- MP4 videos
-- TXT files
-- Other file formats
+## Technology stack
 
-After decryption, the original file name and content are restored.
+| Part | Technology |
+| --- | --- |
+| Frontend | React 19, Vite, React Router, plain CSS |
+| Backend | Node.js, Express 5, Multer |
+| Database | MongoDB with Mongoose |
+| Auth | bcrypt, JSON Web Tokens in HttpOnly cookies, express-rate-limit |
+| Encryption | Browser Web Crypto API: AES-256-GCM + PBKDF2-SHA-256 (310,000 iterations) |
 
-**Maximum file size:** 20 MB per file.
+No UI framework and no state library - just React and CSS.
 
-## Project Structure
+---
+
+## How the project works
+
+### Upload
+
+1. The user selects a file and types an encryption password.
+2. The browser reads the file as raw bytes.
+3. PBKDF2 derives a 256-bit key from the password and a fresh random salt.
+4. AES-256-GCM encrypts the bytes with a fresh random IV.
+5. The browser builds the `.sfs` file (header + salt + IV + ciphertext + tag).
+6. Only that `.sfs` file is uploaded, together with its display name, original
+   size and MIME type.
+7. The server checks the login session, verifies the SFS1 header, saves the
+   encrypted bytes under a random name and stores the metadata in MongoDB.
+
+The original file and the password never leave the browser.
+
+### Download and decrypt
+
+1. The user clicks **Download** (saves the encrypted `.sfs`) or **Decrypt**.
+2. The server checks the session and that the file belongs to this user.
+3. The encrypted bytes are sent to the browser.
+4. The browser reads the SFS1 header, salt, IV and ciphertext.
+5. It derives the key from the entered password and decrypts with AES-GCM.
+6. AES-GCM authentication fails on a wrong password or modified data, so a clear
+   error is shown and **nothing** is downloaded.
+7. On success the original filename (stored inside the encrypted header) and the
+   original content are restored.
+
+There is no decryption code on the server, by design.
+
+### Accounts
+
+- Register/login return a JWT in an HttpOnly cookie (`sfs_session`).
+- The frontend calls `GET /api/auth/me` on load to restore the session.
+- Every file route runs `requireAuth` first, then filters by `req.userId`, which
+  comes only from the verified token.
+
+---
+
+## Encryption details
+
+| Item | Value |
+| --- | --- |
+| Cipher | AES-256-GCM |
+| Key derivation | PBKDF2, SHA-256, 310,000 iterations |
+| Salt | 16 random bytes per file |
+| IV | 12 random bytes per file |
+| Authentication tag | 16 bytes (GCM) |
+| Header | `SFS1` + version byte + 2-byte name length + original name |
+
+The header is passed to AES-GCM as *additional authenticated data*, so changing
+the stored filename or version makes decryption fail instead of returning a
+corrupted file.
+
+`.sfs` layout:
+
+```text
+"SFS1" | version(1) | name length(2, big-endian) | original name (UTF-8)
+       | salt(16) | iv(12) | ciphertext + GCM tag(16)
+```
+
+Files created by the older version of this project (no header, salt + IV +
+ciphertext) can still be decrypted by the browser. The `.sfs` format and all
+cryptographic parameters are unchanged from the previous version.
+
+---
+
+## Project structure
 
 ```text
 Minor-Project/
-│
 ├── Backend/
+│   ├── app.js                     Express app (middleware, routes)
+│   ├── server.js                  start: connect MongoDB, then listen
 │   ├── config/
-│   │   └── upload.js
+│   │   ├── env.js                 all environment values, validated at startup
+│   │   ├── db.js                  Mongoose connection
+│   │   └── upload.js              Multer storage, 20 MB limit, .sfs filter
+│   ├── models/
+│   │   ├── User.js                name, email, bcrypt password hash
+│   │   └── File.js                file metadata, owner, indexes
 │   ├── controllers/
-│   │   └── fileController.js
+│   │   ├── authController.js      register, login, logout, me
+│   │   └── fileController.js      upload, list, download, delete (owner-checked)
 │   ├── middleware/
-│   │   ├── validateEncryptedFile.js
-│   │   └── errorHandler.js
+│   │   ├── auth.js                requireAuth (JWT cookie)
+│   │   ├── originCheck.js         CSRF origin check for POST/DELETE
+│   │   ├── rateLimit.js           login and registration limiters
+│   │   ├── validateEncryptedFile.js  checks the real SFS1 header
+│   │   └── errorHandler.js        JSON 404 + central error handler
 │   ├── routes/
+│   │   ├── authRoutes.js
 │   │   └── fileRoutes.js
+│   ├── services/
+│   │   └── storageService.js      safe file paths, delete, cleanup
 │   ├── utils/
-│   │   └── sfsFormat.js
-│   ├── uploads/
-│   └── server.js
+│   │   ├── authToken.js           JWT sign/verify + cookie options
+│   │   ├── validation.js          input validation and name cleanup
+│   │   └── sfsFormat.js           SFS1 header constants and check
+│   ├── tests/
+│   │   ├── helpers.js             test database, SFS builder, decryptor
+│   │   ├── auth.test.js
+│   │   └── files.test.js
+│   ├── uploads/                   encrypted .sfs files (git-ignored)
+│   ├── .env.example
+│   └── package.json
 │
-└── Frontend/
-    └── src/
-        ├── components/
-        ├── services/
-        │   └── fileService.js
-        ├── utils/
-        │   ├── fileEncryption.js
-        │   ├── downloadFile.js
-        │   └── formatFileSize.js
-        ├── styles/
-        │   └── App.css
-        ├── App.jsx
-        └── main.jsx
+├── Frontend/
+│   ├── src/
+│   │   ├── App.jsx                routes
+│   │   ├── main.jsx
+│   │   ├── context/
+│   │   │   ├── authContext.js     context object + useAuth hook
+│   │   │   └── AuthProvider.jsx   session loading, login, logout
+│   │   ├── pages/
+│   │   │   ├── Login.jsx
+│   │   │   ├── Register.jsx
+│   │   │   ├── Dashboard.jsx
+│   │   │   ├── FilesPage.jsx
+│   │   │   └── NotFound.jsx
+│   │   ├── components/
+│   │   │   ├── AppHeader.jsx      navigation, user chip, logout
+│   │   │   ├── Layout.jsx
+│   │   │   ├── ProtectedRoute.jsx
+│   │   │   ├── AuthCard.jsx
+│   │   │   ├── UploadPanel.jsx    encrypt & upload, decrypt, optional actions
+│   │   │   ├── FileManager.jsx    search, sort, list, pagination
+│   │   │   ├── DecryptDialog.jsx  password prompt for one stored file
+│   │   │   ├── FileSelector.jsx
+│   │   │   ├── PasswordInput.jsx
+│   │   │   ├── FileActions.jsx
+│   │   │   ├── ThemeToggle.jsx
+│   │   │   └── Icon.jsx
+│   │   ├── services/
+│   │   │   ├── api.js             fetch wrapper (cookies, JSON, errors)
+│   │   │   ├── authService.js
+│   │   │   └── fileService.js
+│   │   ├── utils/
+│   │   │   ├── fileEncryption.js  encryption / decryption (unchanged)
+│   │   │   ├── fileEncryption.test.js
+│   │   │   ├── downloadFile.js
+│   │   │   ├── fileType.js
+│   │   │   └── formatFileSize.js
+│   │   └── styles/App.css         light + dark theme
+│   ├── .env.example
+│   ├── vercel.json                SPA rewrites
+│   └── package.json
+│
+├── render.yaml                    Render blueprint for the backend
+└── README.md
 ```
 
-## How to Run the Project
+---
 
-Make sure Node.js is installed on your computer.
+## Database setup
 
-**1. Start the backend**
+The project needs a MongoDB database. Two options:
+
+### Option A - MongoDB Atlas (no local install, works for deployment)
+
+1. Create a free cluster at <https://www.mongodb.com/atlas>.
+2. Create a database user (username + password).
+3. Under *Network Access*, allow your IP address (or `0.0.0.0/0` for a quick test).
+4. Copy the connection string (*Connect → Drivers*), for example:
+   `mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/secure_file_storage`
+5. Put it in `Backend/.env` as `MONGODB_URI`.
+
+### Option B - MongoDB installed locally
+
+1. Install MongoDB Community Server and start it (it listens on
+   `mongodb://127.0.0.1:27017` by default).
+2. Keep `MONGODB_URI=mongodb://127.0.0.1:27017/secure_file_storage`.
+
+The database and its collections are created automatically on first use.
+
+Collections:
+
+- `users` - `name`, `email` (unique), `password` (bcrypt hash), timestamps
+- `files` - `userId`, `originalName`, `storedName` (unique), `fileSize`,
+  `encryptedFileSize`, `mimeType`, `uploadDate`, timestamps
+
+Indexes: unique `email`, unique `storedName`, `userId`, `uploadDate`, and
+compound `{ userId, uploadDate }` / `{ userId, originalName }` for the list and
+search queries.
+
+No file contents, passwords, keys or salts are stored in MongoDB.
+
+---
+
+## Environment variables
+
+### `Backend/.env` (copy from `Backend/.env.example`)
+
+| Variable | Purpose | Example |
+| --- | --- | --- |
+| `NODE_ENV` | environment | `development` |
+| `PORT` | API port | `3000` |
+| `MONGODB_URI` | database connection | `mongodb://127.0.0.1:27017/secure_file_storage` |
+| `JWT_SECRET` | signs login tokens (min 32 chars) | 96-character random hex |
+| `JWT_EXPIRES_IN` | login lifetime | `1d` |
+| `CLIENT_ORIGIN` | allowed frontend origins (comma-separated) | `http://localhost:5173` |
+| `COOKIE_SAME_SITE` | `lax` locally, `none` for cross-site deployment | `lax` |
+| `COOKIE_SECURE` | `false` on http, `true` on https | `false` |
+| `STORAGE_DIR` | where encrypted files live | `./uploads` |
+
+Generate a secret with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+### `Frontend/.env` (copy from `Frontend/.env.example`)
+
+| Variable | Purpose | Example |
+| --- | --- | --- |
+| `VITE_API_URL` | backend base URL, no trailing slash | `http://localhost:3000` |
+
+Both real `.env` files are git-ignored. Only `.env.example` files are committed,
+with placeholders.
+
+---
+
+## How to run
+
+### 1. Backend
 
 ```bash
 cd Backend
 npm install
-npm run dev
+cp .env.example .env      # then edit MONGODB_URI and JWT_SECRET
+npm run dev               # nodemon, or: npm start
 ```
 
-The backend runs on port 3000.
+The API starts on <http://localhost:3000> and prints the storage folder and
+cookie settings. It refuses to start if `JWT_SECRET` is missing or a production
+cookie configuration is inconsistent.
 
-**2. Start the frontend**
-
-Open another terminal and run:
+### 2. Frontend
 
 ```bash
 cd Frontend
 npm install
+cp .env.example .env      # VITE_API_URL=http://localhost:3000
 npm run dev
 ```
 
-The frontend normally runs on port 5173.
+Open <http://localhost:5173>, create an account and upload a file.
 
-## API Endpoints
+> The frontend must be opened on `localhost` (not `127.0.0.1`) in local
+> development, because `CLIENT_ORIGIN` is `http://localhost:5173`.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/files` | Get the list of stored files |
-| POST | `/api/files/upload` | Upload an encrypted file |
-| GET | `/api/files/:fileId` | Download a stored file |
-| DELETE | `/api/files/:fileId` | Delete a stored file |
+---
 
-## Encryption Details
+## API endpoints
 
-The project uses AES-256-GCM to encrypt and decrypt files.
+All request and response bodies are JSON, except the upload (multipart) and the
+download (binary).
 
-- A 256-bit encryption key is generated using PBKDF2.
-- PBKDF2 uses SHA-256 with 310,000 iterations.
-- A random 16-byte salt is generated for each file.
-- A random 12-byte IV is used for encryption.
-- AES-GCM also checks whether the encrypted data has been modified.
+### Authentication
 
-The original file name is stored in the encrypted file header so that it can be recovered during decryption.
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | no | `{ name, email, password }` → 201, sets session cookie |
+| POST | `/api/auth/login` | no | `{ email, password }` → 200, sets session cookie |
+| POST | `/api/auth/logout` | no | clears the session cookie |
+| GET | `/api/auth/me` | yes | current user |
 
-## Encrypted File Format
+### Files (session required)
 
-The application uses its own `.sfs` file format.
+| Method | Path | Description |
+| --- | --- | --- |
+| POST | `/api/files/upload` | multipart: `encryptedFile` + `originalName`, `originalSize`, `mimeType` → 201 |
+| GET | `/api/files` | list the current user's files; query `q`, `type`, `sort`, `order`, `page`, `limit` |
+| GET | `/api/files/:fileId` | download one encrypted file the user owns |
+| DELETE | `/api/files/:fileId` | delete one file the user owns |
 
-```text
-SFS1
-Version
-Original File Name
-Salt (16 bytes)
-IV (12 bytes)
-Encrypted File Data
+`type` accepts `pdf`, `images`, `text`, `documents`, `audio`, `video` or
+`archives` (anything else is ignored). `sort` accepts `uploadDate`, `fileSize`
+or `originalName`; `order` accepts `asc` or `desc`.
+
+`GET /api/files` returns:
+
+```json
+{
+  "files": [
+    {
+      "fileId": "6712...",
+      "originalName": "report.pdf",
+      "fileSize": 12345,
+      "encryptedFileSize": 12421,
+      "mimeType": "application/pdf",
+      "uploadDate": "2026-11-28T00:15:17.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 8, "total": 1, "totalPages": 1 },
+  "summary": { "totalFiles": 1, "totalOriginalSize": 12345, "totalEncryptedSize": 12421 }
+}
 ```
 
-The header information is also authenticated during encryption. This helps detect changes to the stored file information.
+Common status codes:
 
-Files created using the older format are still supported for local decryption.
+- `400` invalid input, invalid file id, non-SFS upload
+- `401` not logged in / session expired
+- `403` blocked origin (CSRF check)
+- `404` file not found (also used for another user's file)
+- `409` email already registered
+- `413` upload larger than 20 MB
+- `429` too many login or registration attempts
+- `500` unexpected server error
 
-## Tests
+---
 
-The encryption and decryption logic is tested using Node.js built-in test runner.
+## Testing
 
-Run these commands from the Frontend folder:
+Backend tests use Node's built-in test runner, Supertest and
+`mongodb-memory-server`, so they do **not** need a running MongoDB and do not
+touch your real data or uploads folder.
 
 ```bash
+cd Backend
+npm test
+```
+
+Frontend crypto tests (real Web Crypto, SFS1 round-trips and compatibility):
+
+```bash
+cd Frontend
 npm test
 npm run lint
 npm run build
 ```
 
-The current encryption test suite contains 12 tests covering file encryption, decryption, binary data, wrong passwords, modified files and older file formats.
+### What was actually tested
 
-## Limitations
+Backend: **22 tests, 22 passing**
 
-This project is currently developed for learning and college evaluation purposes. Some features still need to be added before it can be used as a production application.
+- register (cookie is HttpOnly + SameSite=Lax, no password in the response)
+- duplicate email → 409
+- invalid email / short password / long password / missing name → 400
+- login success, wrong password → 401, unknown email → 401 (same message)
+- `/api/auth/me` requires a session and returns the user
+- logout clears the cookie and ends the session
+- forged token → 401
+- POST from a foreign origin → 403 (CSRF)
+- anonymous access to every file route → 401
+- upload stores the encrypted bytes and metadata only (plaintext marker absent
+  from the stored bytes, original name not used as a filename)
+- a user sees only their own files; per-user summary is correct
+- another user's file cannot be downloaded or deleted (404), owner still can
+- download returns the exact uploaded bytes and they decrypt to the original
+- wrong password and a tampered ciphertext both fail authentication
+- delete removes the database record and the file; second delete → 404;
+  download after delete → 404
+- invalid and traversal file ids are rejected, project files stay intact
+- plain file, fake `.sfs` and malformed metadata are rejected and cleaned up
+- upload over 20 MB → 413
+- search, file-type filter, sorting and pagination
+- PDF, PNG, TXT, DOCX and CSV files round-trip byte for byte through upload,
+  download and decryption
 
-- There is no login or user authentication yet.
-- All users who can access the backend can view and manage stored files.
-- If a user forgets the password, the original file cannot be recovered.
-- HTTPS is not configured for the current local setup.
-- There is no automatic backup or file recovery system.
-- File size is limited to 20 MB.
-- Files are processed in memory during encryption and decryption.
+Frontend: **12 tests passing**, ESLint clean, production build succeeds.
 
-## Future Improvements
+Manual browser check (local, temporary MongoDB): register → dashboard → encrypt
+& upload → file row with name/size/date → decrypt with wrong password (error, no
+download) → decrypt with correct password (original file restored) → delete →
+empty state and stats back to zero → reload keeps session → `/files` page loads
+→ search → logout → protected route redirects to login.
 
-In the future, the project can be improved by adding:
+Responsive check at 375 px (phone), 768 px (tablet) and 1366 px (desktop) with
+the real pages: no horizontal overflow, header/nav wrap cleanly, stacked buttons
+and the decrypt dialog fit the screen. See the last audit notes below.
 
-- User registration and login.
-- Separate file storage for each user.
-- Cloud storage support.
-- Better file management options.
-- File size and storage limit management.
-- HTTPS and additional security improvements.
-- A responsive design for mobile devices.
+---
 
-## Conclusion
+## Security notes
 
-Through this project, I have worked on file encryption, decryption, file uploads and backend file management. It helped me understand how encryption can be used to protect files before storing them on a server.
+What is protected, and how:
 
-The current version covers the basic working process, and more features can be added in the future.
+- **Account passwords** are bcrypt hashes (12 rounds). The hash is never
+  selected in normal queries (`select: false`) and is removed from JSON.
+- **Sessions** are JWTs in HttpOnly cookies. `SameSite` and `Secure` are
+  configurable; production refuses `SameSite=None` without `Secure`.
+- **CSRF**: cookies alone are not enough for writes, so every POST/DELETE with an
+  `Origin` header must come from an allowed frontend origin.
+- **CORS** only allows the configured frontend origins, with credentials.
+- **Ownership**: every file query filters by `req.userId` from the token. A
+  request for someone else's file returns 404, not 403, to avoid confirming that
+  an id exists.
+- **Path traversal**: download and delete look files up by database record; the
+  stored name must match `uuid.sfs` and resolve inside `STORAGE_DIR`.
+- **Upload validation**: extension filter, 20 MB Multer limit, real SFS1 header
+  check, metadata validation; rejected uploads are deleted from disk.
+- **Rate limiting** on login (10 failures per 15 min per IP) and registration.
+- **Logging** never prints passwords, tokens, request bodies or file contents.
+
+### Trade-off you should know about
+
+The original filename, original size and MIME type are sent to the server as
+metadata, because the dashboard lists and searches by filename and the file
+model stores them. The **contents** and the **encryption password** remain
+private. If filename privacy matters more than dashboard search, the server must
+not receive the name (store a display label in `localStorage` instead).
+
+---
+
+## Deployment
+
+The project is **not deployed**; these are the prepared configurations.
+
+### Frontend on Vercel
+
+1. Import the repository, set **Root Directory** to `Frontend`.
+2. Build command `npm run build`, output directory `dist`.
+3. Environment variable: `VITE_API_URL=https://your-api.onrender.com`.
+4. `Frontend/vercel.json` already rewrites all routes to `index.html` so React
+   Router works on refresh.
+
+### Backend on Render
+
+1. Create a Web Service from the repository, **Root Directory** `Backend`.
+2. Build `npm install`, start `npm start`, health check `/api/health`.
+3. Environment variables: `NODE_ENV=production`, `MONGODB_URI` (Atlas),
+   `JWT_SECRET`, `CLIENT_ORIGIN=https://your-app.vercel.app`,
+   `COOKIE_SAME_SITE=none`, `COOKIE_SECURE=true`.
+4. `render.yaml` describes the same service.
+
+**Storage warning:** without a persistent disk, Render's filesystem is temporary,
+so uploaded files disappear on redeploy/restart. Attach a disk and set
+`STORAGE_DIR` (for example `/var/data/uploads`), or replace
+`services/storageService.js` with object storage (S3/R2). Metadata stays in
+MongoDB either way.
+
+Use HTTPS in production. Both Vercel and Render provide it automatically.
+
+**Important cross-site cookie caveat.** With the frontend on `*.vercel.app` and
+the API on `*.onrender.com`, the session cookie is a *third-party* cookie. Safari
+(ITP) and browsers that block third-party cookies will not send it back, so
+login silently fails there. Two working options:
+
+1. **Recommended:** use one site for both, for example a custom domain with
+   `app.example.com` (Vercel) and `api.example.com` (Render). They share the
+   same site, so set `COOKIE_SAME_SITE=lax` and no third-party cookie is needed.
+2. Keep `COOKIE_SAME_SITE=none` + `COOKIE_SECURE=true` and accept that some
+   browsers block the cookie until the site is on one domain.
+
+---
+
+## Current limitations
+
+- Encrypted files live on the server's local disk. They are not replicated, and
+  a temporary filesystem loses them on restart (see above).
+- The original filename/size/MIME type are visible to the server operator (see
+  the trade-off above).
+- A forgotten **encryption password** cannot be recovered - there is no key escrow
+  by design.
+- There is no account password reset or email verification.
+- There is no file sharing between users.
+- No refresh tokens or token revocation list: logout clears the cookie, but a
+  stolen token stays valid until it expires (`JWT_EXPIRES_IN`).
+- Login rate limiting is stored in memory: it resets when the server restarts
+  and is not shared between multiple instances.
+- Uploads are handled one file at a time; there is no resumable upload.
+- Deletion is permanent (no trash/undo).
+- The frontend has tests only for the encryption utilities; pages are verified
+  manually and by build/lint.
+
+## Future improvements
+
+- Object storage (S3/R2) behind the same storage service
+- Account password reset by email and optional email verification
+- Two-factor authentication
+- Sharing a single file with another user (re-encrypted key per recipient)
+- Refresh tokens with a server-side revocation list
+- Streaming encryption for very large files (chunked AES-GCM)
+- Frontend component tests (Vitest + Testing Library)

@@ -5,10 +5,6 @@ import Icon from "./Icon";
 // Remembered in localStorage so the choice survives a reload.
 const STORAGE_KEY = "sfs-theme";
 
-function prefersDark() {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
 function readSavedTheme() {
     try {
         const saved = localStorage.getItem(STORAGE_KEY);
@@ -20,7 +16,8 @@ function readSavedTheme() {
         // system preference below is a fine fallback.
     }
 
-    return prefersDark() ? "dark" : "light";
+    // Dark is the default theme; the switch stores an explicit choice.
+    return "dark";
 }
 
 /**

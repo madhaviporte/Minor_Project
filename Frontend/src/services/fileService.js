@@ -1,106 +1,72 @@
+import { requestBlob, requestJson } from "./api";
+
 /**
- * All communication with the backend lives here.
+ * File calls. Every one requires the session cookie, and the server decides
+ * which files belong to the user - the frontend never sends a user id.
+ */
+
+/**
+ * Upload one encrypted .sfs file plus the display metadata.
  *
- * The backend address is configurable through an optional .env file:
- *   VITE_API_URL=http://localhost:3000
+ * Only encrypted bytes are sent. The password and the key stay in the browser.
+ * The original name and size are metadata so the dashboard can list the file.
  */
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:3000").replace(
-    /\/+$/,
-    ""
-);
-
-// Must match the limit configured in Backend/config/upload.js
-const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-
-/**
- * Make a request and always try to read a JSON reply.
- * The backend uses JSON for every response (including errors), so a non-JSON
- * reply usually means the server is not running or a proxy returned an error.
- */
-async function requestJson(url, options) {
-    let response;
-
-    try {
-        response = await fetch(url, options);
-    } catch {
-        throw new Error(`Cannot reach the backend at ${API_URL}. Is it running?`);
-    }
-
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.includes("application/json")) {
-        throw new Error(
-            `Unexpected server response (HTTP ${response.status}).`
-        );
-    }
-
-    const body = await response.json();
-
-    if (!response.ok) {
-        throw new Error(body.message || `Request failed (HTTP ${response.status}).`);
-    }
-
-    return body;
-}
-
-/**
- * Upload one encrypted .sfs file.
- * Only encrypted bytes are sent - the password and key stay in the browser.
- */
-export async function uploadEncryptedFile(file) {
+export async function uploadEncryptedFile(file, metadata) {
     const formData = new FormData();
-    // The field name must match upload.single("encryptedFile") on the server.
-    formData.append("encryptedFile", file, file.name);
 
-    return requestJson(`${API_URL}/api/files/upload`, {
+    // Field name must match upload.single("encryptedFile") on the server.
+    formData.append("encryptedFile", file, `${metadata.originalName}.sfs`);
+    formData.append("originalName", metadata.originalName);
+    formData.append("originalSize", String(metadata.originalSize));
+    formData.append(
+        "mimeType",
+        metadata.mimeType || "application/octet-stream"
+    );
+
+    return requestJson("/api/files/upload", {
         method: "POST",
         body: formData
     });
 }
 
 /**
- * Fetch the list of stored encrypted files.
+ * Fetch one page of the user's files.
+ * Returns { files, pagination, summary }.
  */
-export async function getStoredFiles() {
-    const body = await requestJson(`${API_URL}/api/files`);
-    return Array.isArray(body.files) ? body.files : [];
-}
+export async function getFiles({
+    q = "",
+    type = "",
+    sort = "uploadDate",
+    order = "desc",
+    page = 1,
+    limit = 20
+} = {}) {
+    const params = new URLSearchParams({
+        sort,
+        order,
+        page: String(page),
+        limit: String(limit)
+    });
 
-/**
- * Download one stored encrypted file.
- * The reply is the raw .sfs bytes, not JSON, so this does not use requestJson.
- */
-export async function downloadStoredFile(fileId) {
-    const url = `${API_URL}/api/files/${encodeURIComponent(fileId)}`;
-
-    let response;
-
-    try {
-        response = await fetch(url);
-    } catch {
-        throw new Error(`Cannot reach the backend at ${API_URL}. Is it running?`);
+    if (q) {
+        params.set("q", q);
     }
 
-    // Errors from the backend are JSON (for example "File not found.").
-    const contentType = response.headers.get("content-type") || "";
-
-    if (!response.ok || contentType.includes("application/json")) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(
-            body.message || `Download failed (HTTP ${response.status}).`
-        );
+    if (type) {
+        params.set("type", type);
     }
 
-    return response.blob();
+    return requestJson(`/api/files?${params.toString()}`);
 }
 
-/**
- * Delete one stored encrypted file from the server.
- * This removes the file only - nothing is sent back to the browser.
- */
+/** Download the encrypted bytes of one stored file. */
+export async function downloadEncryptedFile(fileId) {
+    return requestBlob(`/api/files/${encodeURIComponent(fileId)}`);
+}
+
+/** Delete one stored file (the encrypted bytes and the database record). */
 export async function deleteStoredFile(fileId) {
-    return requestJson(`${API_URL}/api/files/${encodeURIComponent(fileId)}`, {
+    return requestJson(`/api/files/${encodeURIComponent(fileId)}`, {
         method: "DELETE"
     });
 }
-
-export { API_URL, MAX_UPLOAD_BYTES };
