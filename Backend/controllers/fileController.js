@@ -9,6 +9,7 @@ const {
     removeUploadedTempFile,
     storedFileExists
 } = require("../services/storageService");
+const { recordActivity } = require("../services/activityService");
 
 /**
  * All file operations are scoped to `req.userId`, which is set from the
@@ -65,6 +66,15 @@ async function uploadFile(req, res, next) {
             encryptedFileSize: req.file.size,
             mimeType: metadata.values.mimeType,
             uploadDate: new Date()
+        });
+
+        // Both upload flows (encrypt-then-upload and an existing .sfs file)
+        // reach this point, so this one row covers them both. Only the display
+        // name is recorded - never the bytes or the password.
+        await recordActivity({
+            userId: req.userId,
+            type: "upload",
+            fileName: record.originalName
         });
 
         return res.status(201).json({
@@ -203,6 +213,14 @@ async function downloadFile(req, res, next) {
             });
         }
 
+        // Recorded before the bytes are streamed: the download has already
+        // passed every ownership and storage check at this point.
+        await recordActivity({
+            userId: req.userId,
+            type: "download",
+            fileName: record.originalName
+        });
+
         // Encrypted bytes are always sent as a generic binary attachment.
         // The download name is the original name plus .sfs, so the user can
         // tell their files apart on disk.
@@ -252,6 +270,12 @@ async function deleteFile(req, res, next) {
         await removeStoredFile(record.storedName);
 
         await File.deleteOne({ _id: record._id, userId: req.userId });
+
+        await recordActivity({
+            userId: req.userId,
+            type: "delete",
+            fileName: record.originalName
+        });
 
         return res.status(200).json({
             message: "Encrypted file deleted.",

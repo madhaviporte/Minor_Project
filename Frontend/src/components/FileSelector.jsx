@@ -3,8 +3,7 @@ import { describeFileType } from "../utils/fileType";
 import Icon from "./Icon";
 
 /**
- * File input used for encrypting a normal file and for selecting an
- * encrypted .sfs file to decrypt or upload.
+ * Compact file picker + the currently selected file.
  *
  * There is deliberately no `accept` attribute here: it would filter the
  * picker down to a list of extensions (older versions of this project even
@@ -12,7 +11,16 @@ import Icon from "./Icon";
  * Excel, images, audio, video, text and anything else - and the backend still
  * only ever accepts encrypted .sfs files.
  */
-function FileSelector({ file, onFileChange, onClear, disabled }) {
+function FileSelector({
+    file,
+    onFileChange,
+    onClear,
+    disabled,
+    title,
+    subtitle,
+    actionLabel = "Browse",
+    ariaLabel = "Select a file"
+}) {
     const fileType = file ? describeFileType(file) : null;
 
     function handleChange(event) {
@@ -26,44 +34,32 @@ function FileSelector({ file, onFileChange, onClear, disabled }) {
     }
 
     return (
-        <section className="panel">
-            <div className="panel-heading">
-                <span className="step-badge">1</span>
-                <div className="panel-heading-text">
-                    <h2>Select a file</h2>
-                    <p className="hint">
-                        Any file type can be encrypted. After encryption you get a
-                        new <code>.sfs</code> file - that is the one you upload or
-                        decrypt.
-                    </p>
-                </div>
-            </div>
-
+        <div className="file-select">
             <label className="dropzone">
                 <span className="dropzone-icon">
-                    <Icon name="upload" size={22} />
+                    <Icon name="upload" size={19} />
                 </span>
-                <span className="dropzone-title">Choose a file from your computer</span>
-                <span className="dropzone-sub">
-                    PDF, DOCX, XLSX, JPG, PNG, GIF, WEBP, MP3, WAV, MP4, MOV, TXT,
-                    CSV and more
+
+                <span className="dropzone-text">
+                    <span className="dropzone-title">{title}</span>
+                    <span className="dropzone-sub">{subtitle}</span>
                 </span>
+
+                <span className="dropzone-cta">{actionLabel}</span>
 
                 <input
                     className="file-input"
                     type="file"
                     onChange={handleChange}
                     disabled={disabled}
-                    aria-label="Select a file to encrypt, or an encrypted .sfs file"
+                    aria-label={ariaLabel}
                 />
-
-                <span className="dropzone-note">Maximum file size: 20 MB</span>
             </label>
 
             {file && (
                 <div className="selected-file">
                     <span className="selected-file-icon">
-                        <Icon name={fileType.icon} size={19} />
+                        <Icon name={fileType.icon} size={17} />
                     </span>
 
                     <div className="selected-file-text">
@@ -89,14 +85,7 @@ function FileSelector({ file, onFileChange, onClear, disabled }) {
                     )}
                 </div>
             )}
-
-            {!file && (
-                <p className="hint hint-spaced">
-                    Already have an encrypted file? Select the <code>.sfs</code> file
-                    (or download one from the list) to decrypt it.
-                </p>
-            )}
-        </section>
+        </div>
     );
 }
 

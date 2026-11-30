@@ -55,6 +55,7 @@ function AppHeader() {
                             isActive ? "nav-link nav-link-active" : "nav-link"
                         }
                     >
+                        <Icon name="grid" size={15} />
                         Dashboard
                     </NavLink>
                     <NavLink
@@ -63,6 +64,7 @@ function AppHeader() {
                             isActive ? "nav-link nav-link-active" : "nav-link"
                         }
                     >
+                        <Icon name="folder" size={15} />
                         My Stored Files
                     </NavLink>
                 </nav>

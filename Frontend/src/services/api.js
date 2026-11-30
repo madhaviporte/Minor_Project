@@ -27,7 +27,7 @@ export class ApiError extends Error {
  * listens for this event and sends the user back to the login page.
  * Login and registration 401s are ignored: they just mean "wrong password".
  */
-function announceSignedOut(path, response) {
+export function announceSignedOut(path, response) {
     if (response.status !== 401) {
         return;
     }

@@ -100,7 +100,7 @@ function Register() {
                 <label className="field">
                     <span className="field-label">Email</span>
                     <span className="input-wrap">
-                        <Icon name="user" size={17} className="input-icon" />
+                        <Icon name="mail" size={17} className="input-icon" />
                         <input
                             className="text-input"
                             type="email"

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import Icon from "./Icon";
 import DecryptDialog from "./DecryptDialog";
@@ -48,7 +49,10 @@ function FileManager({
     description = "Encrypted files in your account. Download one to keep a copy, decrypt it with its password, or delete it.",
     limit = 8,
     refreshToken = 0,
-    onSummary
+    onSummary,
+    onActivity,
+    compact = false,
+    viewAllTo = ""
 }) {
     const [files, setFiles] = useState([]);
     const [pagination, setPagination] = useState({
@@ -145,6 +149,9 @@ function FileManager({
                 type: "success",
                 message: `Downloaded "${file.originalName}.sfs". Use Decrypt to restore the original file.`
             });
+
+            // The backend recorded a download for this file.
+            if (onActivity) onActivity();
         } catch (downloadError) {
             setStatus({ type: "error", message: downloadError.message });
         } finally {
@@ -169,6 +176,9 @@ function FileManager({
                 message: `Deleted "${file.originalName}".`
             });
 
+            // The backend recorded a delete for this file.
+            if (onActivity) onActivity();
+
             // Stepping back a page is friendlier than showing an empty page.
             setLoading(true);
 
@@ -188,6 +198,20 @@ function FileManager({
     const isSearching = query.length > 0 || typeFilter !== "";
     const rowBusy = busyId !== "";
 
+    let countLabel;
+
+    if (isSearching) {
+        countLabel = `${pagination.total} matching file${
+            pagination.total === 1 ? "" : "s"
+        }`;
+    } else if (compact && pagination.total > files.length) {
+        countLabel = `Showing ${files.length} most recent of ${pagination.total} encrypted files`;
+    } else {
+        countLabel = `${pagination.total} encrypted file${
+            pagination.total === 1 ? "" : "s"
+        } stored`;
+    }
+
     return (
         <section className="panel">
             <div className="panel-heading">
@@ -199,20 +223,30 @@ function FileManager({
                     <p className="hint">{description}</p>
                 </div>
 
-                <button
-                    type="button"
-                    className="btn btn-small btn-outline"
-                    onClick={() => {
-                        setLoading(true);
-                        setReloadKey((current) => current + 1);
-                    }}
-                    disabled={loading}
-                >
-                    <Icon name="refresh" size={15} />
-                    {loading ? "Loading" : "Refresh"}
-                </button>
+                <div className="panel-actions">
+                    {viewAllTo && (
+                        <Link to={viewAllTo} className="btn btn-small btn-outline">
+                            View all files
+                            <Icon name="arrowRight" size={15} />
+                        </Link>
+                    )}
+
+                    <button
+                        type="button"
+                        className="btn btn-small btn-outline"
+                        onClick={() => {
+                            setLoading(true);
+                            setReloadKey((current) => current + 1);
+                        }}
+                        disabled={loading}
+                    >
+                        <Icon name="refresh" size={15} />
+                        {loading ? "Loading" : "Refresh"}
+                    </button>
+                </div>
             </div>
 
+            {!compact && (
             <div className="file-toolbar">
                 <label className="search-field">
                     <Icon name="search" size={16} className="input-icon" />
@@ -266,6 +300,7 @@ function FileManager({
                     </select>
                 </label>
             </div>
+            )}
 
             {status.message && (
                 <p
@@ -293,32 +328,34 @@ function FileManager({
             )}
 
             {!error && !loading && !hasFiles && (
-                <div className="empty-state">
-                    <Icon name="folder" size={26} />
+                <div
+                    className={
+                        compact
+                            ? "empty-state empty-state-compact"
+                            : "empty-state"
+                    }
+                >
+                    <span className="empty-state-icon">
+                        <Icon name="folder" size={22} />
+                    </span>
                     <p>
                         {isSearching
-                            ? "No files match these filters."
-                            : "No files yet."}
+                            ? "No files match these filters"
+                            : "No files stored yet"}
                     </p>
-                    <span>
+                    <span className="empty-state-text">
                         {isSearching
                             ? "Try a different name or another file type, or clear the filter."
-                            : "Select a file, enter a password and click \"Encrypt & upload\"."}
+                            : compact
+                            ? "Encrypt and upload a file to see it here."
+                            : "Select a file, enter a password and click \"Encrypt & upload\" to store your first encrypted file."}
                     </span>
                 </div>
             )}
 
             {hasFiles && (
                 <>
-                    <p className="list-count">
-                        {isSearching
-                            ? `${pagination.total} matching file${
-                                  pagination.total === 1 ? "" : "s"
-                              }`
-                            : `${pagination.total} encrypted file${
-                                  pagination.total === 1 ? "" : "s"
-                              } stored`}
-                    </p>
+                    <p className="list-count">{countLabel}</p>
 
                     <ul className="file-list">
                         {files.map((file) => {
@@ -334,12 +371,28 @@ function FileManager({
                                         <span className="file-name" title={file.originalName}>
                                             {file.originalName}
                                         </span>
-                                        <span className="file-meta">
-                                            {fileType.label} &middot;{" "}
-                                            {formatFileSize(file.fileSize)}
-                                        </span>
-                                        <span className="file-meta">
-                                            {formatUploadDate(file.uploadDate)}
+                                        <span className="file-meta-row">
+                                            <span className="file-meta">
+                                                {fileType.label}
+                                            </span>
+                                            <span
+                                                className="file-meta-dot"
+                                                aria-hidden="true"
+                                            >
+                                                &middot;
+                                            </span>
+                                            <span className="file-meta">
+                                                {formatFileSize(file.fileSize)}
+                                            </span>
+                                            <span
+                                                className="file-meta-dot"
+                                                aria-hidden="true"
+                                            >
+                                                &middot;
+                                            </span>
+                                            <span className="file-meta">
+                                                {formatUploadDate(file.uploadDate)}
+                                            </span>
                                         </span>
                                     </div>
 
@@ -387,7 +440,7 @@ function FileManager({
                         })}
                     </ul>
 
-                    {pagination.totalPages > 1 && (
+                    {!compact && pagination.totalPages > 1 && (
                         <div className="pagination">
                             <button
                                 type="button"

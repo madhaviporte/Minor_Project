@@ -6,6 +6,7 @@ const helmet = require("helmet");
 const config = require("./config/env");
 const authRoutes = require("./routes/authRoutes");
 const fileRoutes = require("./routes/fileRoutes");
+const activityRoutes = require("./routes/activityRoutes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 const { verifyOrigin } = require("./middleware/originCheck");
 
@@ -70,6 +71,7 @@ function createApp() {
 
     app.use("/api/auth", authRoutes);
     app.use("/api/files", fileRoutes);
+    app.use("/api/activities", activityRoutes);
 
     // JSON responses for unknown routes and for all errors (including Multer).
     app.use(notFound);

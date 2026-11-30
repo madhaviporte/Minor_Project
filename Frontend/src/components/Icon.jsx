@@ -101,6 +101,17 @@ const icons = {
         </>
     ),
     check: <path d="M20 6L9 17l-5-5" />,
+    activity: (
+        <>
+            <path d="M3 12h3.5l2.5-7 4 14 2.5-7H21" />
+        </>
+    ),
+    arrowRight: (
+        <>
+            <path d="M4 12h15" />
+            <path d="M13 6l6 6-6 6" />
+        </>
+    ),
     alert: (
         <>
             <circle cx="12" cy="12" r="9" />
@@ -163,6 +174,26 @@ const icons = {
         <>
             <circle cx="11" cy="11" r="7" />
             <path d="M20 20l-3.5-3.5" />
+        </>
+    ),
+    user: (
+        <>
+            <circle cx="12" cy="8" r="3.5" />
+            <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+        </>
+    ),
+    mail: (
+        <>
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M3.5 6.5L12 13l8.5-6.5" />
+        </>
+    ),
+    grid: (
+        <>
+            <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+            <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+            <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+            <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
         </>
     ),
     x: (

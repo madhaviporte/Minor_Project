@@ -1,17 +1,17 @@
-import { requestBlob, requestJson } from "./api";
+import {
+    API_URL,
+    ApiError,
+    announceSignedOut,
+    requestBlob,
+    requestJson
+} from "./api";
 
 /**
  * File calls. Every one requires the session cookie, and the server decides
  * which files belong to the user - the frontend never sends a user id.
  */
 
-/**
- * Upload one encrypted .sfs file plus the display metadata.
- *
- * Only encrypted bytes are sent. The password and the key stay in the browser.
- * The original name and size are metadata so the dashboard can list the file.
- */
-export async function uploadEncryptedFile(file, metadata) {
+function buildUploadForm(file, metadata) {
     const formData = new FormData();
 
     // Field name must match upload.single("encryptedFile") on the server.
@@ -23,9 +23,99 @@ export async function uploadEncryptedFile(file, metadata) {
         metadata.mimeType || "application/octet-stream"
     );
 
-    return requestJson("/api/files/upload", {
-        method: "POST",
-        body: formData
+    return formData;
+}
+
+/**
+ * Upload one encrypted .sfs file plus the display metadata.
+ *
+ * Only encrypted bytes are sent. The password and the key stay in the browser.
+ * The original name and size are metadata so the dashboard can list the file.
+ *
+ * XMLHttpRequest is used instead of fetch for this one call because only it
+ * reports upload progress events - real bytes accepted by the browser, not a
+ * timer. `withCredentials` keeps the same HttpOnly cookie behaviour as every
+ * other request.
+ *
+ * `onProgress({ loaded, total })` is optional and is called as the body is sent.
+ */
+export function uploadEncryptedFile(file, metadata, onProgress) {
+    const formData = buildUploadForm(file, metadata);
+
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        let lastTotal = 0;
+
+        xhr.open("POST", `${API_URL}/api/files/upload`);
+        xhr.withCredentials = true;
+
+        if (typeof onProgress === "function") {
+            xhr.upload.onprogress = (event) => {
+                if (!event.lengthComputable) {
+                    return;
+                }
+
+                lastTotal = event.total;
+                onProgress({ loaded: event.loaded, total: event.total });
+            };
+
+            // Everything the browser could send has been handed over.
+            xhr.upload.onload = () => {
+                if (lastTotal > 0) {
+                    onProgress({ loaded: lastTotal, total: lastTotal });
+                }
+            };
+        }
+
+        xhr.onload = () => {
+            let body;
+
+            try {
+                body = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+            } catch {
+                body = {};
+            }
+
+            // A 401 means the session ended; the AuthProvider logs the user out.
+            announceSignedOut("/api/files/upload", { status: xhr.status });
+
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(body);
+                return;
+            }
+
+            reject(
+                new ApiError(
+                    body.message || `Upload failed (HTTP ${xhr.status}).`,
+                    xhr.status
+                )
+            );
+        };
+
+        // Network problems (offline, server stopped, DNS failure).
+        xhr.onerror = () => {
+            reject(
+                new ApiError(
+                    `Cannot reach the backend at ${API_URL}. Check your connection and try again.`,
+                    0
+                )
+            );
+        };
+
+        xhr.onabort = () => {
+            reject(new ApiError("The upload was cancelled.", 0));
+        };
+
+        xhr.ontimeout = () => {
+            reject(
+                new ApiError(
+                    "The upload took too long and was stopped. Check your connection and try again.",
+                    0
+                )
+            );
+        };
+
+        xhr.send(formData);
     });
 }
 
