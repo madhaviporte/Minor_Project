@@ -97,6 +97,67 @@ function decryptSfs(bytes, password = "password123") {
     return { data, fileName };
 }
 
+/**
+ * Create a real RSA-OAEP key pair, exported exactly like the browser does:
+ * public key as base64 DER (SPKI), private key as base64 DER (PKCS#8).
+ */
+function makeKeyPair(modulusLength = 2048) {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
+        modulusLength
+    });
+
+    return {
+        publicKey: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+        privateKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64")
+    };
+}
+
+/**
+ * Encrypt a PKCS#8 private key into an SFSK1 blob, mirroring keyEncryption.js:
+ * "SFSK1" | version | iterations | salt(16) | iv(12) | AES-256-GCM + tag(16)
+ */
+function makeKeyBlob(privateKeyBase64, vaultPassword = "vault-password-123") {
+    const pkcs8 = Buffer.from(privateKeyBase64, "base64");
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
+
+    const header = Buffer.alloc(10);
+    header.write("SFSK1", 0, "ascii");
+    header[5] = 1;
+    header.writeUInt32BE(PBKDF2_ITERATIONS, 6);
+
+    const key = crypto.pbkdf2Sync(vaultPassword, salt, PBKDF2_ITERATIONS, 32, "sha256");
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(header);
+
+    const body = Buffer.concat([cipher.update(pkcs8), cipher.final()]);
+
+    return Buffer.concat([header, salt, iv, body, cipher.getAuthTag()]).toString(
+        "base64"
+    );
+}
+
+/** Decrypt an SFSK1 blob and return the PKCS#8 bytes (mirrors the browser). */
+function openKeyBlob(blobBase64, vaultPassword = "vault-password-123") {
+    const bytes = Buffer.from(blobBase64, "base64");
+
+    const iterations = bytes.readUInt32BE(6);
+    const header = bytes.subarray(0, 10);
+    const salt = bytes.subarray(10, 26);
+    const iv = bytes.subarray(26, 38);
+    const payload = bytes.subarray(38);
+
+    const key = crypto.pbkdf2Sync(vaultPassword, salt, iterations, 32, "sha256");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAAD(header);
+    decipher.setAuthTag(payload.subarray(payload.length - 16));
+
+    return Buffer.concat([
+        decipher.update(payload.subarray(0, payload.length - 16)),
+        decipher.final()
+    ]);
+}
+
 let emailCounter = 0;
 
 /** Register a user and return an agent that keeps the session cookie. */
@@ -114,6 +175,22 @@ async function registerUser(app, overrides = {}) {
     const response = await agent.post("/api/auth/register").send(body);
 
     return { agent, response, body };
+}
+
+/**
+ * Store a key pair for a logged-in test user.
+ * Returns the response plus the values that were sent, so tests can compare.
+ */
+async function registerKeys(agent, options = {}) {
+    const pair = options.pair || makeKeyPair(options.modulusLength);
+    const blob = options.blob || makeKeyBlob(pair.privateKey, options.vaultPassword);
+
+    const response = await agent.post("/api/keys").send({
+        publicKey: pair.publicKey,
+        encryptedPrivateKey: blob
+    });
+
+    return { response, publicKey: pair.publicKey, privateKey: pair.privateKey, blob };
 }
 
 /** Attach a valid encrypted file plus its metadata to an upload request. */
@@ -150,6 +227,10 @@ module.exports = {
     startTestDatabase,
     makeSfs,
     decryptSfs,
+    makeKeyPair,
+    makeKeyBlob,
+    openKeyBlob,
+    registerKeys,
     registerUser,
     uploadEncrypted,
     storedFileNames,

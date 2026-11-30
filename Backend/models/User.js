@@ -34,6 +34,28 @@ const userSchema = new mongoose.Schema(
             type: String,
             required: [true, "Password is required."],
             select: false
+        },
+
+        // ---- key pair (Phase 2A) ----
+        // Public key as base64 DER (SPKI). Safe to store and to show.
+        publicKey: {
+            type: String,
+            default: null
+        },
+
+        // The private key, encrypted in the browser with the user's vault
+        // password. The server never has that password, so this value is
+        // useless to anyone reading the database. `select: false` keeps it out
+        // of normal queries; only the explicit private-key endpoint reads it.
+        encryptedPrivateKey: {
+            type: String,
+            default: null,
+            select: false
+        },
+
+        keyCreatedAt: {
+            type: Date,
+            default: null
         }
     },
     {
@@ -41,6 +63,9 @@ const userSchema = new mongoose.Schema(
         toJSON: {
             transform(doc, ret) {
                 delete ret.password;
+                // Never let the encrypted private key leave the server by
+                // accident (for example through a future JSON response).
+                delete ret.encryptedPrivateKey;
                 delete ret.__v;
                 return ret;
             }

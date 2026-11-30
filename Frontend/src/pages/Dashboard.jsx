@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import UploadPanel from "../components/UploadPanel";
+import VaultKeyCard from "../components/VaultKeyCard";
 import FileManager from "../components/FileManager";
 import RecentActivity from "../components/RecentActivity";
 import Icon from "../components/Icon";
@@ -101,6 +102,8 @@ function Dashboard() {
                     </div>
                 </div>
             </section>
+
+            <VaultKeyCard />
 
             <UploadPanel
                 onUploaded={() => {

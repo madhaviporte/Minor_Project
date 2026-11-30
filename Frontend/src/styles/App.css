@@ -2178,3 +2178,112 @@ p {
         transition: none;
     }
 }
+
+/* ---------- vault key card (Phase 2A) ---------- */
+
+.vault-card .panel-heading {
+    align-items: flex-start;
+    margin-bottom: 14px;
+}
+
+.vault-form {
+    display: grid;
+    gap: 14px;
+    max-width: 460px;
+}
+
+.vault-details {
+    display: grid;
+    gap: 8px;
+
+    padding: 12px 14px;
+
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.vault-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    min-width: 0;
+}
+
+.vault-detail-label {
+    flex: none;
+
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.vault-detail-value {
+    min-width: 0;
+
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+    overflow-wrap: anywhere;
+}
+
+.vault-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.79rem;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+}
+
+.vault-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.vault-note {
+    margin: 0;
+
+    font-size: 0.83rem;
+    line-height: 1.6;
+    color: var(--muted);
+}
+
+.vault-note strong {
+    color: var(--ink-soft);
+}
+
+.vault-pill {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+
+    margin-left: auto;
+    padding: 4px 10px;
+
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+
+    border-radius: 999px;
+}
+
+.vault-pill-locked {
+    color: var(--info-fg);
+    background: var(--info-bg);
+    border: 1px solid var(--info-border);
+}
+
+.vault-pill-unlocked {
+    color: var(--success-fg);
+    background: var(--success-bg);
+    border: 1px solid var(--success-border);
+}
+
+.vault-card .status {
+    margin-top: 14px;
+}

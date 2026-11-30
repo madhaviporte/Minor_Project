@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthProvider";
+import { KeyProvider } from "./context/KeyProvider";
 import Layout from "./components/Layout";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Login from "./pages/Login";
@@ -15,36 +16,41 @@ import NotFound from "./pages/NotFound";
  * Dashboard and My Stored Files are wrapped in ProtectedRoute: without a valid
  * session the user is sent to the login page, and the backend rejects the API
  * calls anyway.
+ *
+ * KeyProvider sits inside AuthProvider because it watches the signed-in user:
+ * whenever the user changes, the unlocked private key is dropped.
  */
 function App() {
     return (
         <AuthProvider>
-            <BrowserRouter>
-                <Routes>
-                    <Route path="/login" element={<Login />} />
-                    <Route path="/register" element={<Register />} />
+            <KeyProvider>
+                <BrowserRouter>
+                    <Routes>
+                        <Route path="/login" element={<Login />} />
+                        <Route path="/register" element={<Register />} />
 
-                    <Route element={<Layout />}>
-                        <Route
-                            path="/"
-                            element={
-                                <ProtectedRoute>
-                                    <Dashboard />
-                                </ProtectedRoute>
-                            }
-                        />
-                        <Route
-                            path="/files"
-                            element={
-                                <ProtectedRoute>
-                                    <FilesPage />
-                                </ProtectedRoute>
-                            }
-                        />
-                        <Route path="*" element={<NotFound />} />
-                    </Route>
-                </Routes>
-            </BrowserRouter>
+                        <Route element={<Layout />}>
+                            <Route
+                                path="/"
+                                element={
+                                    <ProtectedRoute>
+                                        <Dashboard />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route
+                                path="/files"
+                                element={
+                                    <ProtectedRoute>
+                                        <FilesPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route path="*" element={<NotFound />} />
+                        </Route>
+                    </Routes>
+                </BrowserRouter>
+            </KeyProvider>
         </AuthProvider>
     );
 }
