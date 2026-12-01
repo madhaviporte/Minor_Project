@@ -5,9 +5,15 @@ const multer = require("multer");
 const config = require("./env");
 const { MAX_CONTAINER_OVERHEAD } = require("../utils/sfs2Format");
 
-// Folder where the encrypted .sfs files are stored. Configurable through
-// STORAGE_DIR so a persistent disk or object storage can be used in deployment.
+// Where committed encrypted .sfs files live (local driver). Configurable
+// through STORAGE_DIR. With STORAGE_DRIVER=s3 this folder is not used for the
+// stored bytes at all - see services/storageService.js.
 const UPLOAD_DIR = config.storageDir;
+
+// Multer writes every incoming file here first. Nothing in this folder is a
+// stored file: the storage driver commits it (rename on disk, upload to S3) and
+// the caller removes the temporary copy afterwards.
+const UPLOAD_TEMP_DIR = config.uploadTempDir;
 
 // The original file limit stays 20 MB. An encrypted copy is always a little
 // larger, so the multipart limit allows exactly the largest SFS2 container
@@ -19,12 +25,16 @@ const MAX_ENCRYPTED_FILE_SIZE = MAX_FILE_SIZE + MAX_CONTAINER_OVERHEAD;
 // The multipart field name the frontend uses.
 const UPLOAD_FIELD_NAME = "encryptedFile";
 
-// Create the upload folder on startup so a fresh clone works immediately.
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+// Create the upload folders on startup so a fresh clone works immediately.
+fs.mkdirSync(UPLOAD_TEMP_DIR, { recursive: true });
+
+if (config.storageDriver === "local") {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+}
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        cb(null, UPLOAD_DIR);
+        cb(null, UPLOAD_TEMP_DIR);
     },
 
     // The client file name is never used on disk: it gets a random UUID.
@@ -61,6 +71,7 @@ const upload = multer({
 module.exports = {
     upload,
     UPLOAD_DIR,
+    UPLOAD_TEMP_DIR,
     MAX_FILE_SIZE,
     MAX_ENCRYPTED_FILE_SIZE,
     UPLOAD_FIELD_NAME

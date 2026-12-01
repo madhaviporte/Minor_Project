@@ -6,6 +6,7 @@
  * startup instead of causing a confusing error later.
  */
 
+const os = require("os");
 const path = require("path");
 
 // Always load Backend/.env, even when the server is started from the repo root.
@@ -84,6 +85,74 @@ const cookieMaxAgeMs = durationToMs(JWT_EXPIRES_IN) || 24 * 60 * 60 * 1000;
 
 const maxFileSize = 20 * 1024 * 1024; // 20 MB, the existing project limit
 
+// ---------------------------------------------------------------------------
+// Encrypted file storage: local disk (default) or AWS S3.
+//
+// The backend stores only the encrypted .sfs container, so both drivers handle
+// exactly the same opaque bytes. STORAGE_DRIVER selects one; "local" is the
+// default and is what development and every automated test use.
+// ---------------------------------------------------------------------------
+
+const STORAGE_DRIVERS = ["local", "s3"];
+const storageDriver = String(process.env.STORAGE_DRIVER || "local")
+    .trim()
+    .toLowerCase();
+
+if (!STORAGE_DRIVERS.includes(storageDriver)) {
+    throw new Error(
+        `STORAGE_DRIVER must be one of: ${STORAGE_DRIVERS.join(", ")} (received "${storageDriver}").`
+    );
+}
+
+// Persistent folder for local storage. Local file paths are resolved inside it.
+const storageDir = path.isAbsolute(process.env.STORAGE_DIR || "")
+    ? process.env.STORAGE_DIR
+    : path.resolve(__dirname, "..", process.env.STORAGE_DIR || "uploads");
+
+const s3Bucket = String(process.env.S3_BUCKET || "").trim();
+const s3Region = String(process.env.S3_REGION || "").trim();
+const s3Endpoint = String(process.env.S3_ENDPOINT || "").trim() || null;
+const s3Prefix = String(process.env.S3_PREFIX || "files")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+const s3ForcePathStyle = process.env.S3_FORCE_PATH_STYLE === "true";
+
+const parsedMaxAttempts = Number.parseInt(process.env.S3_MAX_ATTEMPTS, 10);
+const s3MaxAttempts =
+    Number.isFinite(parsedMaxAttempts) && parsedMaxAttempts > 0 ? parsedMaxAttempts : 3;
+
+// Optional extra encryption at rest. The content is already end-to-end
+// encrypted by the browser, so this is defence in depth, not the protection.
+const rawSse = String(process.env.S3_SSE || "")
+    .trim()
+    .toUpperCase();
+const S3_SSE_VALUES = ["AES256", "AWS:KMS"];
+
+if (rawSse && !S3_SSE_VALUES.includes(rawSse)) {
+    throw new Error(`S3_SSE must be one of: ${S3_SSE_VALUES.join(", ")}, or unset.`);
+}
+
+const s3Sse = rawSse === "AWS:KMS" ? "aws:kms" : rawSse || null;
+
+if (storageDriver === "s3") {
+    if (!s3Bucket) {
+        throw new Error("S3_BUCKET is required when STORAGE_DRIVER=s3.");
+    }
+
+    if (!s3Region) {
+        throw new Error("S3_REGION is required when STORAGE_DRIVER=s3.");
+    }
+}
+
+// Multer writes every upload to a temporary folder first, so a half-written or
+// rejected file is never visible as a stored file. Local disk keeps that folder
+// inside STORAGE_DIR; object storage uses the OS temp folder, because the bytes
+// are uploaded and removed right away.
+const uploadTempDir =
+    storageDriver === "s3"
+        ? path.join(os.tmpdir(), "sfs-upload-tmp")
+        : path.join(storageDir, ".tmp");
+
 module.exports = {
     nodeEnv: NODE_ENV,
     isProduction,
@@ -106,12 +175,24 @@ module.exports = {
 
     clientOrigins,
 
-    // Persistent storage folder for the encrypted .sfs files. On hosts with a
-    // temporary filesystem, point this at a mounted disk (or replace the
-    // storage service with object storage) - see README.
-    storageDir: path.isAbsolute(process.env.STORAGE_DIR || "")
-        ? process.env.STORAGE_DIR
-        : path.resolve(__dirname, "..", process.env.STORAGE_DIR || "uploads"),
+    // Persistent storage folder for the encrypted .sfs files (local driver).
+    // On hosts with a temporary filesystem, point this at a mounted disk, or
+    // set STORAGE_DRIVER=s3 to keep the bytes in object storage - see README.
+    storageDir,
+    storageDriver,
+    uploadTempDir,
+
+    // AWS S3 settings. Names only here; the values come from the environment
+    // and are never sent to the browser.
+    s3: {
+        bucket: s3Bucket,
+        region: s3Region,
+        prefix: s3Prefix,
+        endpoint: s3Endpoint,
+        forcePathStyle: s3ForcePathStyle,
+        maxAttempts: s3MaxAttempts,
+        sse: s3Sse
+    },
 
     maxFileSize,
 

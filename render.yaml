@@ -44,6 +44,22 @@ services:
       - key: COOKIE_SECURE
         value: "true"
 
+      # Encrypted file storage. Uncomment to keep the bytes in a private S3
+      # bucket instead of this machine's temporary disk.
+      #
+      # Credentials are deliberately absent: attach an IAM role where possible,
+      # otherwise add AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY as dashboard
+      # secrets. Never put keys in this file.
+      #
+      # - key: STORAGE_DRIVER
+      #   value: s3
+      # - key: S3_BUCKET
+      #   sync: false
+      # - key: S3_REGION
+      #   value: ap-south-1
+      # - key: S3_PREFIX
+      #   value: files
+
     # disk:
     #   name: uploads
     #   mountPath: /var/data

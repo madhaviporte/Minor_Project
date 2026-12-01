@@ -161,7 +161,11 @@ Minor-Project/
 │   │   ├── authRoutes.js
 │   │   └── fileRoutes.js
 │   ├── services/
-│   │   └── storageService.js      safe file paths, delete, cleanup
+│   │   ├── storageService.js      driver facade: commit, stream, delete, cleanup
+│   │   └── storage/
+│   │       ├── storageName.js     the only allowed stored name (uuid.sfs)
+│   │       ├── localDriver.js     encrypted files on disk (default)
+│   │       └── s3Driver.js        private S3 bucket, streamed downloads
 │   ├── utils/
 │   │   ├── authToken.js           JWT sign/verify + cookie options
 │   │   ├── validation.js          input validation and name cleanup
@@ -270,7 +274,16 @@ No file contents, passwords, keys or salts are stored in MongoDB.
 | `CLIENT_ORIGIN` | allowed frontend origins (comma-separated) | `http://localhost:5173` |
 | `COOKIE_SAME_SITE` | `lax` locally, `none` for cross-site deployment | `lax` |
 | `COOKIE_SECURE` | `false` on http, `true` on https | `false` |
-| `STORAGE_DIR` | where encrypted files live | `./uploads` |
+| `STORAGE_DIR` | where encrypted files live (local driver) | `./uploads` |
+| `STORAGE_DRIVER` | `local` (default) or `s3` | `local` |
+| `S3_BUCKET` | private bucket name (only when `s3`) | bucket name |
+| `S3_REGION` | bucket region (only when `s3`) | `ap-south-1` |
+| `S3_PREFIX` | key prefix inside the bucket | `files` |
+| `S3_SSE` | optional at-rest encryption: `AES256` or `aws:kms` | empty |
+| `S3_MAX_ATTEMPTS` | SDK retries for a failed call | `3` |
+| `S3_ENDPOINT` | optional, MinIO/LocalStack only | empty |
+| `S3_FORCE_PATH_STYLE` | optional, usually `true` with MinIO | `false` |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | only if the host has no IAM role - never committed | host secret settings |
 
 Generate a secret with:
 
@@ -286,6 +299,124 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
 Both real `.env` files are git-ignored. Only `.env.example` files are committed,
 with placeholders.
+
+---
+
+## Storage drivers: local disk or AWS S3
+
+Encrypted `.sfs` files can live on local disk (default) or in a private S3
+bucket. Validation, metadata, ownership checks and the activity log are
+identical in both cases, because the storage layer only ever handles opaque
+ciphertext.
+
+| `STORAGE_DRIVER` | Where the encrypted bytes live | Used by |
+| --- | --- | --- |
+| `local` (default) | `STORAGE_DIR` on disk | development and every automated test |
+| `s3` | private bucket, object key `<S3_PREFIX>/<uuid>.sfs` | deployments without a persistent disk |
+
+### How it is wired
+
+`services/storageService.js` is the only module the controllers talk to. It
+picks a driver once per process from `STORAGE_DRIVER`, and both drivers
+implement the same five calls:
+
+| Call | Local disk | S3 |
+| --- | --- | --- |
+| `saveUploadedFile(tempPath, name)` | move into `STORAGE_DIR` | `PutObject` |
+| `storedFileExists(name)` | `fs.access` | `HeadObject` |
+| `removeStoredFile(name)` | `fs.unlink` | `DeleteObject` |
+| `sendStoredFile(res, name, downloadName)` | `res.download` | `GetObject` streamed to the response |
+| `removeUploadedTempFile(path)` | `fs.unlink` | `fs.unlink` (the temp file is always local) |
+
+Multer always writes the incoming upload to a temporary folder first
+(`STORAGE_DIR/.tmp`, or the OS temp folder with `s3`). The header/metadata
+validation runs against that file, and only then is it committed. A rejected or
+failed upload therefore never becomes a stored file.
+
+`STORAGE_DRIVER` is validated at startup: an unknown value, or `s3` without
+`S3_BUCKET`/`S3_REGION`, stops the server immediately with a message naming the
+variable. There is no silent fallback to disk.
+
+### Why downloads are streamed, not presigned
+
+The API streams the object back through `GET /api/files/:fileId`. Presigned URLs
+are deliberately **not** used:
+
+- ownership is still checked server-side on every request (a presigned URL would
+  become a bearer token for the object),
+- the bucket never has to be reachable from the browser, so no bucket CORS and no
+  public endpoint,
+- the response keeps `no-store`, `nosniff` and an `attachment` disposition,
+- files are capped at 20 MB, so streaming costs nothing measurable.
+
+Presigned URLs would only be worth revisiting if files grew to hundreds of MB.
+
+### AWS setup
+
+Bucket:
+
+- Block all public access (all four settings), Object Ownership = bucket owner
+  enforced, ACLs disabled.
+- TLS-only bucket policy (`aws:SecureTransport = false` → deny).
+- Default encryption on. `S3_SSE` is optional extra defence: the files are
+  already encrypted in the browser, so this is not what protects them.
+- Lifecycle rule to abort incomplete multipart uploads after one day.
+- No CORS rule is needed - the browser never talks to S3.
+
+IAM policy for the API (least privilege, scoped to the prefix):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET/files/*"
+    }
+  ]
+}
+```
+
+Prefer an IAM role attached to the host over static keys. If the host cannot
+assume a role, set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in its secret
+store - never in the repository, `render.yaml`, `.env.example` or the frontend.
+
+### Upload, download and delete with S3
+
+1. **Upload:** JWT cookie → Multer temp file → SFS1/SFS2 header validation →
+   `PutObject` of exactly those encrypted bytes → metadata row → temp file
+   removed. If the database write fails, the object is deleted again so no
+   unreachable file is left in the bucket.
+2. **Download:** ownership check → `HeadObject` → activity row → `GetObject`
+   streamed with `application/octet-stream`, `nosniff`, `no-store` and the
+   original name plus `.sfs` as the attachment name.
+3. **Delete:** ownership check → `DeleteObject` → metadata row → activity row.
+   Deleting bytes first means a database failure leaves a listable file whose
+   download reports 404, never a hidden orphan object.
+
+A file that is missing from the bucket returns 404 "File not found in storage",
+not a server error. `DeleteObject` is idempotent, so a retried delete is safe.
+
+### Migration limitation (important)
+
+Switching `STORAGE_DRIVER` to `s3` **does not move existing files**. Records in
+MongoDB only know their `storedName`, so files uploaded while the local driver
+was active stay in `STORAGE_DIR` and would report 404 once the driver is `s3`.
+No migration script is included in this phase. Choose one of:
+
+- start a fresh environment for S3 (recommended for a new deployment), or
+- keep one driver per environment and migrate deliberately later (copy each
+  `STORAGE_DIR/<uuid>.sfs` to `<S3_PREFIX>/<uuid>.sfs`, then switch).
+
+### How this is tested without AWS
+
+`tests/fakeS3Client.js` is an in-memory stand-in that accepts the real SDK
+command objects. The driver is the real one; only the client is replaced, so key
+building, streamed bodies, headers, error mapping and cleanup are all covered
+with no network, no AWS account and no credentials. `storageS3.test.js` tests
+the driver directly and `s3Files.test.js` runs the file routes with
+`STORAGE_DRIVER=s3`. The default suite still runs entirely on the local driver.
 
 ---
 
@@ -494,10 +625,12 @@ The project is **not deployed**; these are the prepared configurations.
 4. `render.yaml` describes the same service.
 
 **Storage warning:** without a persistent disk, Render's filesystem is temporary,
-so uploaded files disappear on redeploy/restart. Attach a disk and set
-`STORAGE_DIR` (for example `/var/data/uploads`), or replace
-`services/storageService.js` with object storage (S3/R2). Metadata stays in
-MongoDB either way.
+so uploaded files disappear on redeploy/restart. Either attach a disk and set
+`STORAGE_DIR` (for example `/var/data/uploads`), or set `STORAGE_DRIVER=s3` with
+`S3_BUCKET`/`S3_REGION` and give the service access to the bucket (IAM role if
+available, otherwise `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` as dashboard
+secrets). Metadata stays in MongoDB either way. Switching to S3 does not migrate
+files already on disk - see [Storage drivers](#storage-drivers-local-disk-or-aws-s3).
 
 Use HTTPS in production. Both Vercel and Render provide it automatically.
 
@@ -516,8 +649,13 @@ login silently fails there. Two working options:
 
 ## Current limitations
 
-- Encrypted files live on the server's local disk. They are not replicated, and
-  a temporary filesystem loses them on restart (see above).
+- Encrypted files live on the server's local disk by default. They are not
+  replicated, and a temporary filesystem loses them on restart (see above).
+  `STORAGE_DRIVER=s3` removes that risk but does not migrate files that are
+  already on disk - see [Storage drivers](#storage-drivers-local-disk-or-aws-s3).
+- With `STORAGE_DRIVER=s3` the bucket must already exist, stay private and be
+  reachable with the IAM policy above; the backend never creates or configures
+  it.
 - The original filename/size/MIME type are visible to the server operator (see
   the trade-off above).
 - A forgotten **encryption password** cannot be recovered - there is no key escrow
@@ -535,7 +673,6 @@ login silently fails there. Two working options:
 
 ## Future improvements
 
-- Object storage (S3/R2) behind the same storage service
 - Account password reset by email and optional email verification
 - Two-factor authentication
 - Sharing a single file with another user (re-encrypted key per recipient)

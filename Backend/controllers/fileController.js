@@ -4,7 +4,8 @@ const {
     validateUploadMetadata
 } = require("../utils/validation");
 const {
-    resolveStoredPath,
+    saveUploadedFile,
+    sendStoredFile,
     removeStoredFile,
     removeUploadedTempFile,
     storedFileExists
@@ -40,10 +41,11 @@ function escapeRegex(value) {
 /**
  * POST /api/files/upload
  *
- * Multer has already saved the encrypted bytes and
+ * Multer has already saved the encrypted bytes to a temporary file and
  * middleware/validateEncryptedFile.js has checked the container header (SFS1
  * password format, or SFS2 hybrid format whose header must match the metadata).
- * This stores the metadata and returns it.
+ * This commits those bytes to the configured storage driver and stores the
+ * metadata.
  */
 async function uploadFile(req, res, next) {
     if (!req.file) {
@@ -54,20 +56,32 @@ async function uploadFile(req, res, next) {
         const metadata = validateUploadMetadata(req.body, req.file.size);
 
         if (!metadata.ok) {
-            // A rejected upload must not stay on disk.
-            await removeUploadedTempFile(req.file.path);
             return res.status(400).json({ message: metadata.message });
         }
 
-        const record = await File.create({
-            userId: req.userId,
-            originalName: metadata.values.originalName,
-            storedName: req.file.filename,
-            fileSize: metadata.values.fileSize,
-            encryptedFileSize: req.file.size,
-            mimeType: metadata.values.mimeType,
-            uploadDate: new Date()
-        });
+        // Hand the already-validated encrypted container to the storage driver:
+        // a move into the storage folder on disk, or an upload to the private
+        // bucket. Only these encrypted bytes are ever stored.
+        await saveUploadedFile(req.file.path, req.file.filename);
+
+        let record;
+
+        try {
+            record = await File.create({
+                userId: req.userId,
+                originalName: metadata.values.originalName,
+                storedName: req.file.filename,
+                fileSize: metadata.values.fileSize,
+                encryptedFileSize: req.file.size,
+                mimeType: metadata.values.mimeType,
+                uploadDate: new Date()
+            });
+        } catch (error) {
+            // No metadata was stored, so the bytes must not stay behind either.
+            // Without this the file could never be listed, downloaded or deleted.
+            await removeStoredFile(req.file.filename);
+            throw error;
+        }
 
         // Both upload flows (encrypt-then-upload and an existing .sfs file)
         // reach this point, so this one row covers them both. Only the display
@@ -83,9 +97,11 @@ async function uploadFile(req, res, next) {
             file: record.toPublicJSON()
         });
     } catch (error) {
-        // If the database write failed, remove the orphaned file.
-        await removeUploadedTempFile(req.file.path);
         return next(error);
+    } finally {
+        // The temporary copy is never needed once the upload succeeded, and a
+        // rejected one must not stay on disk. A missing file is fine here.
+        await removeUploadedTempFile(req.file.path);
     }
 }
 
@@ -206,9 +222,7 @@ async function downloadFile(req, res, next) {
             return res.status(404).json({ message: "File not found." });
         }
 
-        const filePath = resolveStoredPath(record.storedName);
-
-        if (!filePath || !(await storedFileExists(record.storedName))) {
+        if (!(await storedFileExists(record.storedName))) {
             return res.status(404).json({
                 message: "File not found in storage. It may have been removed."
             });
@@ -224,23 +238,9 @@ async function downloadFile(req, res, next) {
 
         // Encrypted bytes are always sent as a generic binary attachment.
         // The download name is the original name plus .sfs, so the user can
-        // tell their files apart on disk.
-        res.download(
-            filePath,
-            `${record.originalName}.sfs`,
-            {
-                headers: {
-                    "Content-Type": "application/octet-stream",
-                    "X-Content-Type-Options": "nosniff",
-                    "Cache-Control": "no-store"
-                }
-            },
-            (error) => {
-                if (error && !res.headersSent) {
-                    next(error);
-                }
-            }
-        );
+        // tell their files apart on disk. The storage driver streams the bytes
+        // (local disk or S3) - the browser never talks to the bucket directly.
+        await sendStoredFile(res, record.storedName, `${record.originalName}.sfs`);
     } catch (error) {
         next(error);
     }

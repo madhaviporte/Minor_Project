@@ -10,6 +10,7 @@ const activityRoutes = require("./routes/activityRoutes");
 const keyRoutes = require("./routes/keyRoutes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 const { verifyOrigin } = require("./middleware/originCheck");
+const { getStorageDriverName } = require("./services/storageService");
 
 /**
  * Create the Express application.
@@ -67,7 +68,9 @@ function createApp() {
     });
 
     app.get("/api/health", (req, res) => {
-        res.status(200).json({ status: "ok" });
+        // The driver name is not sensitive; it lets a deploy be verified
+        // without log access. No bucket name, region or credential is exposed.
+        res.status(200).json({ status: "ok", storage: getStorageDriverName() });
     });
 
     app.use("/api/auth", authRoutes);
