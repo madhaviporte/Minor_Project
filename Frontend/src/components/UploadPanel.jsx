@@ -4,7 +4,15 @@ import FileSelector from "./FileSelector";
 import PasswordInput from "./PasswordInput";
 import Icon from "./Icon";
 
-import { encryptFile, decryptFile, hasSfsHeader } from "../utils/fileEncryption";
+import { useKeys } from "../context/keyContext";
+import { encryptFile, hasSfsHeader } from "../utils/fileEncryption";
+import {
+    FORMAT_SFS2,
+    decryptStoredFile,
+    inspectEncryptedFile
+} from "../utils/fileDecryption";
+import { encryptFileSfs2 } from "../utils/sfs2Encryption";
+import { MAX_CONTAINER_OVERHEAD } from "../utils/sfs2Format";
 import { downloadFile } from "../utils/downloadFile";
 import { formatFileSize } from "../utils/formatFileSize";
 import { MAX_UPLOAD_BYTES } from "../services/api";
@@ -12,6 +20,10 @@ import { uploadEncryptedFile } from "../services/fileService";
 
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_FILE_SIZE_MB = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+
+// An encrypted copy is slightly bigger than the original. The upload limit
+// allows exactly the largest SFS2 container overhead, so a 20 MB file works.
+const MAX_ENCRYPTED_BYTES = MAX_UPLOAD_BYTES + MAX_CONTAINER_OVERHEAD;
 
 const ENCRYPT = "encrypt";
 const DECRYPT = "decrypt";
@@ -116,8 +128,21 @@ function StatusMessage({ status, busy }) {
  *
  * Encryption always happens here, in the browser. The backend receives only
  * the resulting .sfs bytes plus the display name and sizes.
+ *
+ * Phase 2B: when the account's key pair exists and its private key is unlocked,
+ * "Encrypt & upload" writes the hybrid SFS2 container (a fresh AES-256 key per
+ * file, wrapped with the user's RSA public key) instead of the password based
+ * SFS1 container. When the vault is locked or missing, the card says so and the
+ * existing password flow is used - it never silently pretends to be hybrid.
  */
 function UploadPanel({ onUploaded }) {
+    const { status: keyStatus, metadata: keyMetadata, privateKey } = useKeys();
+
+    const vaultUnlocked =
+        keyStatus === "unlocked" &&
+        Boolean(privateKey) &&
+        Boolean(keyMetadata && keyMetadata.publicKey);
+
     const [tab, setTab] = useState(ENCRYPT);
     const [busy, setBusy] = useState(false);
 
@@ -127,12 +152,17 @@ function UploadPanel({ onUploaded }) {
     // Encrypt tab
     const [file, setFile] = useState(null);
     const [password, setPassword] = useState("");
+    const [portableMode, setPortableMode] = useState(false);
     const [encryptStatus, setEncryptStatus] = useState({ message: "", type: "info" });
 
-    // Decrypt tab
-    const [sfsFile, setSfsFile] = useState(null);
+    // Decrypt tab: the selected file plus the format detected from its header,
+    // so SFS2 files do not ask for a password they do not have.
+    const [selection, setSelection] = useState({ file: null, format: null });
     const [sfsPassword, setSfsPassword] = useState("");
     const [decryptStatus, setDecryptStatus] = useState({ message: "", type: "info" });
+
+    const hybridUpload = vaultUnlocked && !portableMode;
+    const passwordRequired = !hybridUpload;
 
     function showEncryptStatus(message, type = "info") {
         setEncryptStatus({ message, type });
@@ -163,47 +193,84 @@ function UploadPanel({ onUploaded }) {
         showEncryptStatus("");
     }
 
-    function handleSfsChange(selectedFile) {
-        setSfsFile(selectedFile);
+    async function handleSfsChange(selectedFile) {
+        if (!selectedFile) {
+            setSelection({ file: null, format: null });
+            showDecryptStatus("");
+            return;
+        }
+
+        // Show the file immediately; the format is filled in when it is known.
+        setSelection({ file: selectedFile, format: null });
         showDecryptStatus("");
-    }
 
-    function canEncrypt() {
-        if (!file) {
-            showEncryptStatus("Please select a file to encrypt.", "error");
-            return false;
-        }
+        try {
+            const inspected = await inspectEncryptedFile(selectedFile);
 
-        if (password.length < MIN_PASSWORD_LENGTH) {
-            showEncryptStatus(
-                `Please use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
-                "error"
+            // Ignore a slow answer for a file that is no longer selected.
+            setSelection((current) =>
+                current.file === selectedFile
+                    ? { file: selectedFile, format: inspected.format }
+                    : current
             );
-            return false;
+        } catch (error) {
+            showDecryptStatus(error.message, "error");
         }
-
-        return true;
     }
 
     /**
      * Main flow: encrypt in the browser, then upload only the encrypted bytes.
      */
     async function handleEncryptAndUpload() {
-        if (busy || !canEncrypt()) return;
+        if (busy) return;
+
+        if (!file) {
+            showEncryptStatus("Please select a file to encrypt.", "error");
+            return;
+        }
+
+        if (passwordRequired && password.length < MIN_PASSWORD_LENGTH) {
+            showEncryptStatus(
+                `Please use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
+                "error"
+            );
+            return;
+        }
 
         setBusy(true);
-        showEncryptStatus("Encrypting the file in your browser...", "info");
+        showEncryptStatus(
+            hybridUpload
+                ? "Encrypting the file with your key pair in this browser..."
+                : "Encrypting the file in your browser...",
+            "info"
+        );
 
         const originalName = file.name;
         const originalSize = file.size;
         const mimeType = file.type || "application/octet-stream";
 
-        try {
-            const encryptedBytes = await encryptFile(file, password);
+        // For SFS2 these become the sanitised values stored in the header, so
+        // the server can compare them with the multipart metadata.
+        let uploadName = originalName;
+        let uploadMimeType = mimeType;
 
-            // The encrypted copy is a little bigger, and the server refuses
-            // anything over 20 MB. Say so clearly instead of failing later.
-            if (encryptedBytes.length > MAX_UPLOAD_BYTES) {
+        try {
+            let encryptedBytes;
+
+            if (hybridUpload) {
+                const result = await encryptFileSfs2(file, keyMetadata.publicKey, {
+                    fileName: originalName,
+                    mimeType
+                });
+
+                encryptedBytes = result.bytes;
+                uploadName = result.fileName;
+                uploadMimeType = result.mimeType;
+            } else {
+                encryptedBytes = await encryptFile(file, password);
+            }
+
+            if (encryptedBytes.length > MAX_ENCRYPTED_BYTES) {
                 showEncryptStatus(
                     `Encrypted, but the encrypted copy is ${formatFileSize(
                         encryptedBytes.length
@@ -215,7 +282,7 @@ function UploadPanel({ onUploaded }) {
 
             const encryptedFile = new File(
                 [encryptedBytes],
-                `${originalName}.sfs`,
+                `${uploadName}.sfs`,
                 { type: "application/octet-stream" }
             );
 
@@ -227,7 +294,11 @@ function UploadPanel({ onUploaded }) {
 
             await uploadEncryptedFile(
                 encryptedFile,
-                { originalName, originalSize, mimeType },
+                {
+                    originalName: uploadName,
+                    originalSize,
+                    mimeType: uploadMimeType
+                },
                 (progress) => setUploadProgress(progress)
             );
 
@@ -236,7 +307,9 @@ function UploadPanel({ onUploaded }) {
             setPassword("");
 
             showEncryptStatus(
-                `"${originalName}" was encrypted and uploaded. The server received only encrypted bytes - never the file itself or your password.`,
+                hybridUpload
+                    ? `"${uploadName}" was encrypted with hybrid encryption (SFS2) and uploaded. The server received only encrypted bytes - never the file, your AES key, your private key or your vault password.`
+                    : `"${originalName}" was encrypted and uploaded. The server received only encrypted bytes - never the file itself or your password.`,
                 "success"
             );
 
@@ -249,9 +322,25 @@ function UploadPanel({ onUploaded }) {
         }
     }
 
-    /** Optional: encrypt and save the .sfs file instead of uploading it. */
+    /**
+     * Password based download (SFS1). This stays a portable copy: anyone who
+     * knows the password can open it, on any device.
+     */
     async function handleEncryptAndDownload() {
-        if (busy || !canEncrypt()) return;
+        if (busy) return;
+
+        if (!file) {
+            showEncryptStatus("Please select a file to encrypt.", "error");
+            return;
+        }
+
+        if (password.length < MIN_PASSWORD_LENGTH) {
+            showEncryptStatus(
+                `Please use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
+                "error"
+            );
+            return;
+        }
 
         setBusy(true);
         showEncryptStatus("Encrypting file in your browser...", "info");
@@ -283,12 +372,14 @@ function UploadPanel({ onUploaded }) {
     async function handleDecrypt() {
         if (busy) return;
 
-        if (!sfsFile) {
+        const selected = selection.file;
+
+        if (!selected) {
             showDecryptStatus("Please select an encrypted .sfs file.", "error");
             return;
         }
 
-        if (!sfsFile.name.toLowerCase().endsWith(".sfs")) {
+        if (!selected.name.toLowerCase().endsWith(".sfs")) {
             showDecryptStatus(
                 "Please select a file with the .sfs extension. It is the encrypted file created by this app.",
                 "error"
@@ -296,7 +387,17 @@ function UploadPanel({ onUploaded }) {
             return;
         }
 
-        if (!sfsPassword) {
+        const hybrid = selection.format === FORMAT_SFS2;
+
+        if (hybrid && !vaultUnlocked) {
+            showDecryptStatus(
+                "This file uses hybrid encryption (SFS2) and can only be opened with your private key. Unlock your key vault, then try again.",
+                "error"
+            );
+            return;
+        }
+
+        if (!hybrid && !sfsPassword) {
             showDecryptStatus(
                 "Please enter the password used to encrypt this file.",
                 "error"
@@ -305,14 +406,22 @@ function UploadPanel({ onUploaded }) {
         }
 
         setBusy(true);
-        showDecryptStatus("Decrypting file in your browser...", "info");
+        showDecryptStatus(
+            hybrid
+                ? "Decrypting with your private key in this browser..."
+                : "Decrypting file in your browser...",
+            "info"
+        );
 
         try {
-            const { data, fileName } = await decryptFile(sfsFile, sfsPassword);
+            const { data, fileName } = await decryptStoredFile(selected, {
+                password: sfsPassword,
+                privateKey
+            });
 
             const originalName =
                 fileName ||
-                sfsFile.name.replace(/\.sfs$/i, "") ||
+                selected.name.replace(/\.sfs$/i, "") ||
                 "decrypted-file";
 
             downloadFile(data, originalName);
@@ -345,9 +454,9 @@ function UploadPanel({ onUploaded }) {
             return;
         }
 
-        if (file.size > MAX_UPLOAD_BYTES) {
+        if (file.size > MAX_ENCRYPTED_BYTES) {
             showEncryptStatus(
-                `This file is too large. Maximum upload size is ${MAX_FILE_SIZE_MB} MB.`,
+                `This file is too large. Maximum upload size is ${MAX_FILE_SIZE_MB} MB plus encryption overhead.`,
                 "error"
             );
             return;
@@ -357,21 +466,42 @@ function UploadPanel({ onUploaded }) {
         showEncryptStatus("Uploading encrypted file...", "info");
 
         try {
-            if (!(await hasSfsHeader(file))) {
-                throw new Error(
-                    "This file does not look like a valid encrypted .sfs file."
-                );
+            const inspected = await inspectEncryptedFile(file);
+            let metadata;
+
+            if (inspected.format === FORMAT_SFS2) {
+                if (!vaultUnlocked) {
+                    throw new Error(
+                        "This file uses hybrid encryption (SFS2). Unlock your key vault before uploading it."
+                    );
+                }
+
+                // The header already holds the exact values the server will
+                // compare, so send those rather than guessing from the name.
+                metadata = {
+                    originalName: inspected.header.fileName,
+                    originalSize: inspected.header.originalSize,
+                    mimeType: inspected.header.mimeType
+                };
+            } else {
+                if (!(await hasSfsHeader(file))) {
+                    throw new Error(
+                        "This file does not look like a valid encrypted .sfs file."
+                    );
+                }
+
+                metadata = {
+                    originalName: file.name.replace(/\.sfs$/i, "") || file.name,
+                    originalSize: await readOriginalSize(file),
+                    mimeType: "application/octet-stream"
+                };
             }
 
             setUploadProgress({ loaded: 0, total: file.size });
 
             await uploadEncryptedFile(
                 file,
-                {
-                    originalName: file.name.replace(/\.sfs$/i, "") || file.name,
-                    originalSize: await readOriginalSize(file),
-                    mimeType: "application/octet-stream"
-                },
+                metadata,
                 (progress) => setUploadProgress(progress)
             );
 
@@ -390,6 +520,58 @@ function UploadPanel({ onUploaded }) {
             setBusy(false);
             setUploadProgress(null);
         }
+    }
+
+    /** Say clearly which encryption this card will use, and why. */
+    function renderEncryptionNote() {
+        if (hybridUpload) {
+            return (
+                <p className="hint">
+                    <Icon name="lock" size={15} /> Your key vault is unlocked, so
+                    uploads use hybrid encryption (SFS2): a fresh AES-256 key per
+                    file, wrapped with your RSA public key. The AES key, your
+                    private key and your vault password never leave this browser.
+                </p>
+            );
+        }
+
+        if (keyStatus === "checking") {
+            return (
+                <p className="hint">
+                    Checking this account&apos;s key pair. Until it is unlocked,
+                    the password based (SFS1) encryption below is used.
+                </p>
+            );
+        }
+
+        if (keyStatus === "none") {
+            return (
+                <p className="hint">
+                    This account has no key pair yet, so hybrid encryption (SFS2)
+                    is not available. Create your key pair to upload with your
+                    public key; until then the password based (SFS1) encryption
+                    below is used.
+                </p>
+            );
+        }
+
+        if (keyStatus === "locked" && !portableMode) {
+            return (
+                <p className="hint">
+                    Your key pair is locked, so hybrid encryption (SFS2) is not
+                    available. Unlock your vault password to upload with your
+                    public key; until then the password based (SFS1) encryption
+                    below is used.
+                </p>
+            );
+        }
+
+        return (
+            <p className="hint">
+                Password protected copy (SFS1): anyone who knows this password
+                can open the file. It is not tied to your key pair.
+            </p>
+        );
     }
 
     return (
@@ -456,22 +638,33 @@ function UploadPanel({ onUploaded }) {
                     ariaLabel="Select a file to encrypt, or an encrypted .sfs file"
                 />
 
-                <PasswordInput
-                    password={password}
-                    onPasswordChange={setPassword}
-                    disabled={busy}
-                    note={`At least ${MIN_PASSWORD_LENGTH} characters. The key is derived in this browser and the password never leaves it.`}
-                />
+                {renderEncryptionNote()}
+
+                {passwordRequired && (
+                    <PasswordInput
+                        password={password}
+                        onPasswordChange={setPassword}
+                        disabled={busy}
+                        label={portableMode ? "Password for this copy" : "Password"}
+                        note={`At least ${MIN_PASSWORD_LENGTH} characters. The key is derived in this browser and the password never leaves it.`}
+                    />
+                )}
 
                 <div className="op-actions">
                     <button
                         type="button"
                         className="btn btn-primary"
-                        onClick={handleEncryptAndUpload}
+                        onClick={
+                            portableMode ? handleEncryptAndDownload : handleEncryptAndUpload
+                        }
                         disabled={busy}
                     >
-                        <Icon name="upload" size={16} />
-                        Encrypt &amp; upload
+                        <Icon name={portableMode ? "download" : "upload"} size={16} />
+                        {portableMode ? (
+                            <>Encrypt &amp; download copy</>
+                        ) : (
+                            <>Encrypt &amp; upload</>
+                        )}
                     </button>
                 </div>
 
@@ -484,14 +677,31 @@ function UploadPanel({ onUploaded }) {
 
                 <p className="op-optional">
                     Optional:{" "}
-                    <button
-                        type="button"
-                        className="link-button"
-                        onClick={handleEncryptAndDownload}
-                        disabled={busy}
-                    >
-                        encrypt and download only
-                    </button>{" "}
+                    {hybridUpload || portableMode ? (
+                        <button
+                            type="button"
+                            className="link-button"
+                            onClick={() => {
+                                setPortableMode(!portableMode);
+                                setPassword("");
+                                showEncryptStatus("");
+                            }}
+                            disabled={busy}
+                        >
+                            {portableMode
+                                ? "back to upload with your key"
+                                : "download a password protected copy instead"}
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            className="link-button"
+                            onClick={handleEncryptAndDownload}
+                            disabled={busy}
+                        >
+                            encrypt and download only
+                        </button>
+                    )}{" "}
                     or{" "}
                     <button
                         type="button"
@@ -515,26 +725,37 @@ function UploadPanel({ onUploaded }) {
                 hidden={tab !== DECRYPT}
             >
                 <FileSelector
-                    file={sfsFile}
+                    file={selection.file}
                     onFileChange={handleSfsChange}
                     onClear={() => {
-                        setSfsFile(null);
+                        setSelection({ file: null, format: null });
                         showDecryptStatus("");
                     }}
                     disabled={busy}
                     title="Choose an encrypted .sfs file"
-                    subtitle="The .sfs file created by this app - from My Stored Files or from your device."
+                    subtitle="SFS2 files (key based) and SFS1 files (password based) both work here - from My Stored Files or from your device."
                     actionLabel="Select .sfs"
                     ariaLabel="Select an encrypted .sfs file to decrypt"
                 />
 
-                <PasswordInput
-                    password={sfsPassword}
-                    onPasswordChange={setSfsPassword}
-                    disabled={busy}
-                    placeholder="Password for this file"
-                    note="Use the password this file was encrypted with. It is never sent to the server."
-                />
+                {selection.format === FORMAT_SFS2 ? (
+                    <p className="hint">
+                        <Icon name="lock" size={15} /> This file uses hybrid
+                        encryption (SFS2). It is decrypted with your private key,
+                        which stays in this browser - no password is needed.
+                        {vaultUnlocked
+                            ? ""
+                            : " Your key vault is locked, so unlock it first."}
+                    </p>
+                ) : (
+                    <PasswordInput
+                        password={sfsPassword}
+                        onPasswordChange={setSfsPassword}
+                        disabled={busy}
+                        placeholder="Password for this file"
+                        note="Use the password this file was encrypted with. It is never sent to the server."
+                    />
+                )}
 
                 <div className="op-actions">
                     <button

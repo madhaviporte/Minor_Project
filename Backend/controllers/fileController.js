@@ -41,7 +41,8 @@ function escapeRegex(value) {
  * POST /api/files/upload
  *
  * Multer has already saved the encrypted bytes and
- * middleware/validateEncryptedFile.js has checked the SFS1 header.
+ * middleware/validateEncryptedFile.js has checked the container header (SFS1
+ * password format, or SFS2 hybrid format whose header must match the metadata).
  * This stores the metadata and returns it.
  */
 async function uploadFile(req, res, next) {

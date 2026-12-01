@@ -10,9 +10,13 @@
  * really starts with this header.
  *
  * Keep these values in sync with Frontend/src/utils/fileEncryption.js.
+ *
+ * Phase 2B added a second container, SFS2 (see utils/sfs2Format.js). Both are
+ * recognised here so the upload middleware can pick the right check.
  */
 
 const SFS_MAGIC = "SFS1";
+const SFS2_MAGIC = "SFS2";
 const SFS_VERSION = 1;
 const FIXED_HEADER_SIZE = 7;
 
@@ -45,8 +49,38 @@ function hasValidSfsHeader(buffer) {
     return nameLength <= MAX_FILE_NAME_BYTES;
 }
 
+/**
+ * Which container does this start of a file belong to?
+ *
+ *   "sfs2"    hybrid encrypted (Phase 2B)
+ *   "sfs1"    password encrypted with a header
+ *   "legacy"  the very old header-less format (decrypt only, never uploaded)
+ *   "unknown" too short to tell
+ *
+ * @param {Buffer} buffer first bytes of the uploaded file (4 is enough)
+ */
+function detectSfsFormat(buffer) {
+    if (!buffer || buffer.length < 4) {
+        return "unknown";
+    }
+
+    const magic = buffer.subarray(0, 4).toString("ascii");
+
+    if (magic === SFS2_MAGIC) {
+        return "sfs2";
+    }
+
+    if (magic === SFS_MAGIC) {
+        return "sfs1";
+    }
+
+    return "legacy";
+}
+
 module.exports = {
     SFS_MAGIC,
+    SFS2_MAGIC,
+    detectSfsFormat,
     SFS_VERSION,
     FIXED_HEADER_SIZE,
     SALT_SIZE,

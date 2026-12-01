@@ -98,6 +98,109 @@ function decryptSfs(bytes, password = "password123") {
 }
 
 /**
+ * Build a valid SFS2 file exactly like the browser does (Phase 2B):
+ * header | wrapped AES key | name | mime | iv(12) | AES-256-GCM + tag(16)
+ *
+ * The AES key is wrapped with the given RSA public key (base64 SPKI), using
+ * RSA-OAEP with SHA-256 - the same parameters Web Crypto uses.
+ */
+function makeSfs2(plain, options = {}) {
+    const {
+        fileName = "report.pdf",
+        mimeType = "application/pdf",
+        publicKey,
+        publicKeyBase64 = publicKey
+    } = options;
+
+    if (!publicKeyBase64) {
+        throw new Error("makeSfs2 needs the account's base64 public key.");
+    }
+
+    const nameBytes = Buffer.from(fileName, "utf8");
+    const mimeBytes = Buffer.from(mimeType, "utf8");
+    const aesKey = crypto.randomBytes(32);
+    const iv = crypto.randomBytes(12);
+
+    const wrappedKey = crypto.publicEncrypt(
+        {
+            key: crypto.createPublicKey({
+                key: Buffer.from(publicKeyBase64, "base64"),
+                format: "der",
+                type: "spki"
+            }),
+            padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+            oaepHash: "sha256"
+        },
+        aesKey
+    );
+
+    const prefix = Buffer.alloc(16);
+    prefix.write("SFS2", 0, "ascii");
+    prefix[4] = 2;
+    prefix[5] = 0;
+    prefix.writeUInt32BE(plain.length, 6);
+    prefix.writeUInt16BE(wrappedKey.length, 10);
+    prefix.writeUInt16BE(nameBytes.length, 12);
+    prefix.writeUInt16BE(mimeBytes.length, 14);
+
+    const header = Buffer.concat([prefix, wrappedKey, nameBytes, mimeBytes]);
+
+    const cipher = crypto.createCipheriv("aes-256-gcm", aesKey, iv);
+    cipher.setAAD(header);
+
+    const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+
+    return Buffer.concat([header, iv, body, cipher.getAuthTag()]);
+}
+
+/** Decrypt an SFS2 buffer with a base64 PKCS#8 private key (mirrors the browser). */
+function decryptSfs2(bytes, privateKeyBase64) {
+    if (bytes.subarray(0, 4).toString("ascii") !== "SFS2") {
+        throw new Error("Missing SFS2 header.");
+    }
+
+    const originalSize = bytes.readUInt32BE(6);
+    const wrappedKeyLength = bytes.readUInt16BE(10);
+    const nameLength = bytes.readUInt16BE(12);
+    const mimeLength = bytes.readUInt16BE(14);
+    const aadLength = 16 + wrappedKeyLength + nameLength + mimeLength;
+
+    const fileName = bytes
+        .subarray(16 + wrappedKeyLength, 16 + wrappedKeyLength + nameLength)
+        .toString("utf8");
+    const mimeType = bytes
+        .subarray(aadLength - mimeLength, aadLength)
+        .toString("ascii");
+
+    const aesKey = crypto.privateDecrypt(
+        {
+            key: crypto.createPrivateKey({
+                key: Buffer.from(privateKeyBase64, "base64"),
+                format: "der",
+                type: "pkcs8"
+            }),
+            padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+            oaepHash: "sha256"
+        },
+        bytes.subarray(16, 16 + wrappedKeyLength)
+    );
+
+    const iv = bytes.subarray(aadLength, aadLength + 12);
+    const payload = bytes.subarray(aadLength + 12);
+
+    const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, iv);
+    decipher.setAAD(bytes.subarray(0, aadLength));
+    decipher.setAuthTag(payload.subarray(payload.length - 16));
+
+    const data = Buffer.concat([
+        decipher.update(payload.subarray(0, payload.length - 16)),
+        decipher.final()
+    ]);
+
+    return { data, fileName, mimeType, originalSize };
+}
+
+/**
  * Create a real RSA-OAEP key pair, exported exactly like the browser does:
  * public key as base64 DER (SPKI), private key as base64 DER (PKCS#8).
  */
@@ -227,6 +330,8 @@ module.exports = {
     startTestDatabase,
     makeSfs,
     decryptSfs,
+    makeSfs2,
+    decryptSfs2,
     makeKeyPair,
     makeKeyBlob,
     openKeyBlob,
