@@ -196,6 +196,13 @@ module.exports = {
 
     maxFileSize,
 
+    // Google Sign-In. Optional: when it is empty the server still starts, and
+    // POST /api/auth/google answers 503 while the frontend hides the button.
+    // This is the public OAuth client ID, so it is safe in the frontend too.
+    google: {
+        clientId: String(process.env.GOOGLE_CLIENT_ID || "").trim()
+    },
+
     // Render/Heroku run behind one proxy; Express needs this to see HTTPS and
     // to set secure cookies correctly.
     trustProxy: isProduction ? 1 : 0,

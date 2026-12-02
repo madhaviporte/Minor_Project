@@ -10,6 +10,11 @@ async function connectDatabase(uri) {
     mongoose.set("strictQuery", true);
     mongoose.set("sanitizeFilter", true);
 
+    // Build model indexes explicitly (server.js awaits User.init()). The default
+    // already enables this, but stating it here means a future change to the
+    // default cannot silently remove the unique sparse googleId index.
+    mongoose.set("autoIndex", true);
+
     await mongoose.connect(uri, {
         serverSelectionTimeoutMS: 10000
     });

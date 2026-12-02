@@ -1,6 +1,12 @@
 const express = require("express");
 
-const { register, login, logout, me } = require("../controllers/authController");
+const {
+    register,
+    login,
+    googleLogin,
+    logout,
+    me
+} = require("../controllers/authController");
 const { requireAuth } = require("../middleware/auth");
 const { loginLimiter, registerLimiter } = require("../middleware/rateLimit");
 
@@ -11,6 +17,10 @@ router.post("/register", registerLimiter, register);
 
 // POST /api/auth/login
 router.post("/login", loginLimiter, login);
+
+// POST /api/auth/google  (Google Identity Services ID token)
+// The same limiter as a password login, so repeated bad tokens are throttled.
+router.post("/google", loginLimiter, googleLogin);
 
 // POST /api/auth/logout
 router.post("/logout", logout);

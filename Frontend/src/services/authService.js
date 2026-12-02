@@ -17,6 +17,18 @@ export async function loginUser({ email, password }) {
     return body.user;
 }
 
+/**
+ * Sign in with a Google ID token.
+ *
+ * The token is produced by Google Identity Services in the browser and is
+ * checked by the backend. The backend replies with the same HttpOnly session
+ * cookie as a password login, so nothing is stored here.
+ */
+export async function googleLogin(credential) {
+    const body = await postJson("/api/auth/google", { credential });
+    return body.user;
+}
+
 export async function logoutUser() {
     await postJson("/api/auth/logout", {});
 }

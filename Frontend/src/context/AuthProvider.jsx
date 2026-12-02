@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
     getCurrentUser,
+    googleLogin,
     loginUser,
     logoutUser,
     registerUser
@@ -58,6 +59,12 @@ export function AuthProvider({ children }) {
         return loggedInUser;
     }, []);
 
+    const loginWithGoogle = useCallback(async (credential) => {
+        const loggedInUser = await googleLogin(credential);
+        setUser(loggedInUser);
+        return loggedInUser;
+    }, []);
+
     const register = useCallback(async ({ name, email, password }) => {
         const newUser = await registerUser({ name, email, password });
         setUser(newUser);
@@ -73,8 +80,8 @@ export function AuthProvider({ children }) {
     }, []);
 
     const value = useMemo(
-        () => ({ user, loading, login, register, logout }),
-        [user, loading, login, register, logout]
+        () => ({ user, loading, login, loginWithGoogle, register, logout }),
+        [user, loading, login, loginWithGoogle, register, logout]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

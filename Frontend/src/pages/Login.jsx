@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import AuthCard from "../components/AuthCard";
+import GoogleSignInButton from "../components/GoogleSignInButton";
 import Icon from "../components/Icon";
 import { useAuth } from "../context/authContext";
 
 function Login() {
-    const { login, user, loading } = useAuth();
+    const { login, loginWithGoogle, user, loading } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -39,6 +40,20 @@ function Login() {
             navigate(redirectTo, { replace: true });
         } catch (loginError) {
             setError(loginError.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function handleGoogleCredential(credential) {
+        setError("");
+        setBusy(true);
+
+        try {
+            await loginWithGoogle(credential);
+            navigate(redirectTo, { replace: true });
+        } catch (googleError) {
+            setError(googleError.message);
         } finally {
             setBusy(false);
         }
@@ -116,6 +131,12 @@ function Login() {
                     )}
                 </button>
             </form>
+
+            <GoogleSignInButton
+                onCredential={handleGoogleCredential}
+                onError={setError}
+                text="continue_with"
+            />
         </AuthCard>
     );
 }

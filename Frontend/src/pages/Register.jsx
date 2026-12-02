@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import AuthCard from "../components/AuthCard";
+import GoogleSignInButton from "../components/GoogleSignInButton";
 import Icon from "../components/Icon";
 import { useAuth } from "../context/authContext";
 
 const MIN_PASSWORD_LENGTH = 8;
 
 function Register() {
-    const { register, user, loading } = useAuth();
+    const { register, loginWithGoogle, user, loading } = useAuth();
     const navigate = useNavigate();
 
     const [form, setForm] = useState({
@@ -63,6 +64,20 @@ function Register() {
             navigate("/", { replace: true });
         } catch (registerError) {
             setError(registerError.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function handleGoogleCredential(credential) {
+        setError("");
+        setBusy(true);
+
+        try {
+            await loginWithGoogle(credential);
+            navigate("/", { replace: true });
+        } catch (googleError) {
+            setError(googleError.message);
         } finally {
             setBusy(false);
         }
@@ -181,6 +196,12 @@ function Register() {
                     )}
                 </button>
             </form>
+
+            <GoogleSignInButton
+                onCredential={handleGoogleCredential}
+                onError={setError}
+                text="signup_with"
+            />
         </AuthCard>
     );
 }

@@ -1559,6 +1559,38 @@ p {
     margin-top: 0;
 }
 
+/* ---------- Google Sign-In ---------- */
+
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    margin: 20px 0 16px;
+
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+
+/* The button itself is drawn by Google's script, so only the wrapper is
+   styled - it stays centered and keeps its height while the script loads. */
+.google-signin {
+    display: flex;
+    justify-content: center;
+    min-height: 40px;
+}
+
 .auth-switch {
     margin-top: 20px;
     font-size: 0.84rem;

@@ -19,6 +19,7 @@ file metadata, and the encrypted files themselves are stored on disk.
 ### Accounts
 
 - Registration with name, email and password
+- **Google Sign-In** next to the email/password login
 - Login and logout
 - Passwords hashed with **bcrypt** (12 rounds) - plain passwords are never stored
 - Session handled with a **JWT in an HttpOnly cookie** (JavaScript cannot read it)
@@ -60,7 +61,7 @@ file metadata, and the encrypted files themselves are stored on disk.
 | Frontend | React 19, Vite, React Router, plain CSS |
 | Backend | Node.js, Express 5, Multer |
 | Database | MongoDB with Mongoose |
-| Auth | bcrypt, JSON Web Tokens in HttpOnly cookies, express-rate-limit |
+| Auth | bcrypt, JSON Web Tokens in HttpOnly cookies, express-rate-limit, Google Identity Services |
 | Encryption | Browser Web Crypto API: AES-256-GCM + PBKDF2-SHA-256 (310,000 iterations) |
 
 No UI framework and no state library - just React and CSS.
@@ -104,6 +105,25 @@ There is no decryption code on the server, by design.
 - Every file route runs `requireAuth` first, then filters by `req.userId`, which
   comes only from the verified token.
 
+### Google Sign-In
+
+1. The login and registration pages load Google Identity Services from Google.
+2. Google shows its own account picker and gives the browser a signed **ID
+   token**. No client secret and no redirect URI are involved.
+3. The browser posts that token to `POST /api/auth/google`.
+4. The backend fetches Google's public signing keys (5 second timeout), then
+   checks the token's signature, issuer, audience and expiry with
+   `google-auth-library`. It also requires `email_verified === true`.
+5. A known `googleId` logs the user in. An unused email creates an account with
+   no password. An email that already belongs to a password account is refused
+   with **409** - Google accounts are never linked automatically.
+6. The same `sfs_session` HttpOnly JWT cookie is set, so every other route works
+   exactly as before.
+
+Google Sign-In only replaces the *account* login. It has nothing to do with file
+encryption: the vault password and the RSA private key still never leave the
+browser.
+
 ---
 
 ## Encryption details
@@ -146,10 +166,10 @@ Minor-Project/
 │   │   ├── db.js                  Mongoose connection
 │   │   └── upload.js              Multer storage, 20 MB limit, .sfs filter
 │   ├── models/
-│   │   ├── User.js                name, email, bcrypt password hash
+│   │   ├── User.js                name, email, bcrypt hash, googleId
 │   │   └── File.js                file metadata, owner, indexes
 │   ├── controllers/
-│   │   ├── authController.js      register, login, logout, me
+│   │   ├── authController.js      register, login, googleLogin, logout, me
 │   │   └── fileController.js      upload, list, download, delete (owner-checked)
 │   ├── middleware/
 │   │   ├── auth.js                requireAuth (JWT cookie)
@@ -161,6 +181,7 @@ Minor-Project/
 │   │   ├── authRoutes.js
 │   │   └── fileRoutes.js
 │   ├── services/
+│   │   ├── googleAuth.js          Google ID token check (keys, then token)
 │   │   ├── storageService.js      driver facade: commit, stream, delete, cleanup
 │   │   └── storage/
 │   │       ├── storageName.js     the only allowed stored name (uuid.sfs)
@@ -173,6 +194,7 @@ Minor-Project/
 │   ├── tests/
 │   │   ├── helpers.js             test database, SFS builder, decryptor
 │   │   ├── auth.test.js
+│   │   ├── googleAuth.test.js
 │   │   └── files.test.js
 │   ├── uploads/                   encrypted .sfs files (git-ignored)
 │   ├── .env.example
@@ -196,6 +218,7 @@ Minor-Project/
 │   │   │   ├── Layout.jsx
 │   │   │   ├── ProtectedRoute.jsx
 │   │   │   ├── AuthCard.jsx
+│   │   │   ├── GoogleSignInButton.jsx  Google Identity Services button
 │   │   │   ├── UploadPanel.jsx    encrypt & upload, decrypt, optional actions
 │   │   │   ├── FileManager.jsx    search, sort, list, pagination
 │   │   │   ├── DecryptDialog.jsx  password prompt for one stored file
@@ -248,13 +271,40 @@ The database and its collections are created automatically on first use.
 
 Collections:
 
-- `users` - `name`, `email` (unique), `password` (bcrypt hash), timestamps
+- `users` - `name`, `email` (unique), `password` (bcrypt hash, absent for a
+  Google account), `googleId` (unique, sparse), timestamps
 - `files` - `userId`, `originalName`, `storedName` (unique), `fileSize`,
   `encryptedFileSize`, `mimeType`, `uploadDate`, timestamps
 
-Indexes: unique `email`, unique `storedName`, `userId`, `uploadDate`, and
-compound `{ userId, uploadDate }` / `{ userId, originalName }` for the list and
-search queries.
+Indexes: unique `email`, unique **sparse** `googleId`, unique `storedName`,
+`userId`, `uploadDate`, and compound `{ userId, uploadDate }` /
+`{ userId, originalName }` for the list and search queries.
+
+### Database indexes
+
+`server.js` awaits `User.init()` before `app.listen()`, and `config/db.js`
+sets `autoIndex`, so indexes are created before the first request instead of
+being built in the background. If they cannot be created the server stops with a
+clear message rather than running without them (the database user needs the
+`createIndex` permission).
+
+The sparse `googleId` index is part of the security model: without it, two
+requests could claim the same Google account for two different users. Check it
+in any environment:
+
+```bash
+mongosh "$MONGODB_URI" --eval 'db.users.getIndexes()'
+```
+
+The entry to look for:
+
+```json
+{ "key": { "googleId": 1 }, "name": "googleId_1", "unique": true, "sparse": true }
+```
+
+Safe order when enabling Google Sign-In on a deployment: deploy first (the
+endpoint answers 503 while `GOOGLE_CLIENT_ID` is empty), confirm the index,
+then set `GOOGLE_CLIENT_ID` and redeploy.
 
 No file contents, passwords, keys or salts are stored in MongoDB.
 
@@ -272,6 +322,7 @@ No file contents, passwords, keys or salts are stored in MongoDB.
 | `JWT_SECRET` | signs login tokens (min 32 chars) | 96-character random hex |
 | `JWT_EXPIRES_IN` | login lifetime | `1d` |
 | `CLIENT_ORIGIN` | allowed frontend origins (comma-separated) | `http://localhost:5173` |
+| `GOOGLE_CLIENT_ID` | public Google OAuth client ID; empty = Google sign-in off | `1234-abcd.apps.googleusercontent.com` |
 | `COOKIE_SAME_SITE` | `lax` locally, `none` for cross-site deployment | `lax` |
 | `COOKIE_SECURE` | `false` on http, `true` on https | `false` |
 | `STORAGE_DIR` | where encrypted files live (local driver) | `./uploads` |
@@ -296,6 +347,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 | Variable | Purpose | Example |
 | --- | --- | --- |
 | `VITE_API_URL` | backend base URL, no trailing slash | `http://localhost:3000` |
+| `VITE_GOOGLE_CLIENT_ID` | same public client ID; empty = button hidden | `1234-abcd.apps.googleusercontent.com` |
 
 Both real `.env` files are git-ignored. Only `.env.example` files are committed,
 with placeholders.
@@ -462,6 +514,7 @@ download (binary).
 | --- | --- | --- | --- |
 | POST | `/api/auth/register` | no | `{ name, email, password }` → 201, sets session cookie |
 | POST | `/api/auth/login` | no | `{ email, password }` → 200, sets session cookie |
+| POST | `/api/auth/google` | no | `{ credential }` (Google ID token) → 200, sets session cookie |
 | POST | `/api/auth/logout` | no | clears the session cookie |
 | GET | `/api/auth/me` | yes | current user |
 
@@ -503,10 +556,12 @@ Common status codes:
 - `401` not logged in / session expired
 - `403` blocked origin (CSRF check)
 - `404` file not found (also used for another user's file)
-- `409` email already registered
+- `409` email already registered, or a Google email that belongs to a password account
 - `413` upload larger than 20 MB
 - `429` too many login or registration attempts
 - `500` unexpected server error
+- `503` Google sign-in temporarily unavailable (Google keys unreachable, or
+  `GOOGLE_CLIENT_ID` not configured)
 
 ---
 
@@ -532,7 +587,7 @@ npm run build
 
 ### What was actually tested
 
-Backend: **22 tests, 22 passing**
+Backend: **85 tests, 85 passing**
 
 - register (cookie is HttpOnly + SameSite=Lax, no password in the response)
 - duplicate email → 409
@@ -542,6 +597,17 @@ Backend: **22 tests, 22 passing**
 - logout clears the cookie and ends the session
 - forged token → 401
 - POST from a foreign origin → 403 (CSRF)
+- Google: a valid token creates an account and sets the same HttpOnly cookie
+- Google: unverified email, missing email, missing `sub`, a failed verification
+  or a malformed token → 401, with a generic message and no token in the response
+- Google: signing-key fetch failure, or a fetch that hangs past the 5 s timeout,
+  → 503
+- Google: an empty `GOOGLE_CLIENT_ID` → 503 while the server still starts
+- Google: an existing password account → 409 and the account is left untouched
+  (no `googleId` written)
+- Google: a Google-only account cannot log in with a password
+- Google: `googleId` index is unique and sparse, duplicate ids are rejected, and
+  many password accounts without a `googleId` coexist
 - anonymous access to every file route → 401
 - upload stores the encrypted bytes and metadata only (plaintext marker absent
   from the stored bytes, original name not used as a filename)
@@ -558,7 +624,7 @@ Backend: **22 tests, 22 passing**
 - PDF, PNG, TXT, DOCX and CSV files round-trip byte for byte through upload,
   download and decryption
 
-Frontend: **12 tests passing**, ESLint clean, production build succeeds.
+Frontend: **39 tests passing**, ESLint clean, production build succeeds.
 
 Manual browser check (local, temporary MongoDB): register → dashboard → encrypt
 & upload → file row with name/size/date → decrypt with wrong password (error, no
@@ -590,7 +656,11 @@ What is protected, and how:
   stored name must match `uuid.sfs` and resolve inside `STORAGE_DIR`.
 - **Upload validation**: extension filter, 20 MB Multer limit, real SFS1 header
   check, metadata validation; rejected uploads are deleted from disk.
-- **Rate limiting** on login (10 failures per 15 min per IP) and registration.
+- **Rate limiting** on login and Google sign-in (10 failures per 15 min per IP)
+  and on registration.
+- **Google Sign-In** is verified on the server: signature, issuer, audience,
+  expiry and a verified email. The ID token is never stored, logged or returned,
+  and the API answers with fixed generic messages only.
 - **Logging** never prints passwords, tokens, request bodies or file contents.
 
 ### Trade-off you should know about
@@ -601,17 +671,61 @@ model stores them. The **contents** and the **encryption password** remain
 private. If filename privacy matters more than dashboard search, the server must
 not receive the name (store a display label in `localStorage` instead).
 
+### Google Sign-In token handling
+
+The ID token is processed in request memory and is not persisted, but remains
+replayable until it expires.
+
+It is never written to the database, to a cookie or to a log. The session the
+user receives is the project's own JWT - the Google token is only the proof used
+to create or find the account. Log output for this route is a single generic
+line, `Google sign-in unavailable`, with no error text.
+
+**No automatic account linking.** A Google email that already belongs to a
+password account returns 409. Linking automatically would let whoever controls
+that Google address take over an existing account.
+
+**Known limitation.** Key retrieval and token verification are two separate
+steps. Normally the second step uses the keys cached by the first, but a second
+fetch happens if Google's certificate cache expires between them. Any failure in
+that second step is answered with **401**, not 503. The user retries, the retry
+repopulates the cache and succeeds. Telling the two apart would mean inspecting
+library error text, which this project deliberately does not do.
+
 ---
 
 ## Deployment
 
 The project is **not deployed**; these are the prepared configurations.
 
+### Google Sign-In (Google Cloud Console)
+
+1. Pick or create a project at <https://console.cloud.google.com>.
+2. **APIs & Services → OAuth consent screen**: choose *External*, set the app
+   name and support email, and (while the app is in *Testing*) add your own
+   Google account as a test user.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**,
+   application type **Web application**.
+4. Authorized JavaScript origins - exact scheme, host and port, no path and no
+   trailing slash:
+   - `http://localhost:5173` for local development
+   - `https://your-app.vercel.app` for the deployed frontend
+5. No authorized redirect URI is needed; the ID-token flow never redirects.
+6. Copy the **client ID** (ends in `.apps.googleusercontent.com`). There is no
+   client secret to copy - this project does not use one.
+7. Set it as `GOOGLE_CLIENT_ID` in `Backend/.env` and as
+   `VITE_GOOGLE_CLIENT_ID` in `Frontend/.env` (and in Render/Vercel for a
+   deployment), then restart both servers.
+
+If either value is missing the app still works normally: the Google button is
+hidden, the endpoint answers 503, and email/password login is unaffected.
+
 ### Frontend on Vercel
 
 1. Import the repository, set **Root Directory** to `Frontend`.
 2. Build command `npm run build`, output directory `dist`.
-3. Environment variable: `VITE_API_URL=https://your-api.onrender.com`.
+3. Environment variables: `VITE_API_URL=https://your-api.onrender.com` and
+   `VITE_GOOGLE_CLIENT_ID=<the same OAuth client ID>` (optional).
 4. `Frontend/vercel.json` already rewrites all routes to `index.html` so React
    Router works on refresh.
 
@@ -621,7 +735,9 @@ The project is **not deployed**; these are the prepared configurations.
 2. Build `npm install`, start `npm start`, health check `/api/health`.
 3. Environment variables: `NODE_ENV=production`, `MONGODB_URI` (Atlas),
    `JWT_SECRET`, `CLIENT_ORIGIN=https://your-app.vercel.app`,
-   `COOKIE_SAME_SITE=none`, `COOKIE_SECURE=true`.
+   `COOKIE_SAME_SITE=none`, `COOKIE_SECURE=true`, and `GOOGLE_CLIENT_ID` if you
+   want Google sign-in (leave it empty to keep the feature off).
+   `NODE_VERSION=22.x` is required: `google-auth-library` v11 refuses older Node.
 4. `render.yaml` describes the same service.
 
 **Storage warning:** without a persistent disk, Render's filesystem is temporary,
@@ -661,6 +777,14 @@ login silently fails there. Two working options:
 - A forgotten **encryption password** cannot be recovered - there is no key escrow
   by design.
 - There is no account password reset or email verification.
+- Google Sign-In answers 401 instead of 503 in the rare case where Google's
+  certificate cache expires between the key fetch and the token check; a retry
+  succeeds. See
+  [Google Sign-In token handling](#google-sign-in-token-handling).
+- A Google account and a password account with the same email are never merged;
+  the 409 response tells the user to log in with the password instead.
+- The Google button is drawn by Google's script, so it needs network access to
+  `accounts.google.com`. The email/password form works without it.
 - There is no file sharing between users.
 - No refresh tokens or token revocation list: logout clears the cookie, but a
   stolen token stays valid until it expires (`JWT_EXPIRES_IN`).

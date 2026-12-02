@@ -51,6 +51,27 @@ function sanitizeFileName(value) {
     return cleaned;
 }
 
+/**
+ * A display name for an account created with Google Sign-In.
+ *
+ * Uses the Google profile name when it is usable, otherwise the part of the
+ * email before "@". The result always satisfies the User model's 2-60
+ * character name rule.
+ */
+function deriveDisplayName(profile = {}) {
+    const name = normalizeName(profile.name);
+
+    if (name.length >= 2) {
+        return name.slice(0, 60);
+    }
+
+    const email = typeof profile.email === "string" ? profile.email : "";
+    const localPart = normalizeName(email.split("@")[0]);
+    const fallback = localPart.length >= 2 ? localPart : "Google user";
+
+    return fallback.slice(0, 60);
+}
+
 function validateRegistration(body = {}) {
     const name = normalizeName(body.name);
 
@@ -147,6 +168,7 @@ function isValidFileId(value) {
 module.exports = {
     validateRegistration,
     validateLogin,
+    deriveDisplayName,
     validateUploadMetadata,
     sanitizeFileName,
     isValidFileId

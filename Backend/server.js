@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const config = require("./config/env");
 const { connectDatabase } = require("./config/db");
+const User = require("./models/User");
 const { createApp } = require("./app");
 
 /**
@@ -15,13 +16,22 @@ async function start() {
     try {
         await connectDatabase(config.mongoUri);
         console.log("MongoDB connected.");
+
+        // Build the indexes before the first request is accepted. Mongoose
+        // normally does this in the background, which would leave a short
+        // window where the unique sparse googleId index does not exist yet.
+        await User.init();
+        console.log("Database indexes ready.");
     } catch (error) {
-        console.error("Could not connect to MongoDB:", error.message);
+        console.error("Could not prepare the database:", error.message);
         console.error(
             "Check MONGODB_URI in Backend/.env. For local development, a MongoDB"
         );
         console.error(
             "server must be running, or use a MongoDB Atlas connection string."
+        );
+        console.error(
+            "Index creation must also be allowed (the database user needs that permission)."
         );
         process.exit(1);
     }

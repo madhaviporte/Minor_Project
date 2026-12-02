@@ -4,6 +4,15 @@ const mongoose = require("mongoose");
 const config = require("../config/env");
 
 /**
+ * A password is required for a normal account, but not for an account created
+ * with Google Sign-In. Written as a normal function (not an arrow function)
+ * because Mongoose calls it with `this` set to the document.
+ */
+function passwordIsRequired() {
+    return !this.googleId;
+}
+
+/**
  * One registered user.
  *
  * The password is stored only as a bcrypt hash. `select: false` keeps it out
@@ -32,8 +41,21 @@ const userSchema = new mongoose.Schema(
 
         password: {
             type: String,
-            required: [true, "Password is required."],
+            required: [passwordIsRequired, "Password is required."],
             select: false
+        },
+
+        // ---- Google Sign-In (Phase 4) ----
+        // Google's stable user id (`sub` claim). Only Google accounts have it.
+        // The index is unique so one Google account cannot map to two users,
+        // and sparse so the many password-only accounts (which have no value
+        // here) do not collide with each other. There is deliberately no
+        // `default` - a default of null would fill the field and break the
+        // sparse index.
+        googleId: {
+            type: String,
+            trim: true,
+            index: { unique: true, sparse: true }
         },
 
         // ---- key pair (Phase 2A) ----
@@ -75,7 +97,8 @@ const userSchema = new mongoose.Schema(
 
 // Hash the password whenever it is set (registration, or a future password change).
 userSchema.pre("save", async function hashPassword() {
-    if (!this.isModified("password")) {
+    // A Google account has no password, so there is nothing to hash.
+    if (!this.isModified("password") || !this.password) {
         return;
     }
 

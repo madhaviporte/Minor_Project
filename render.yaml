@@ -24,6 +24,10 @@ services:
       - key: NODE_ENV
         value: production
 
+      # google-auth-library v11 requires Node.js 22 or newer.
+      - key: NODE_VERSION
+        value: 22.x
+
       # MongoDB Atlas connection string. Set it in the Render dashboard.
       - key: MONGODB_URI
         sync: false
@@ -35,6 +39,13 @@ services:
       # The deployed frontend URL, e.g. https://your-app.vercel.app
       # Comma-separate several origins if you use more than one.
       - key: CLIENT_ORIGIN
+        sync: false
+
+      # Google Sign-In. Public OAuth 2.0 Web client ID from Google Cloud
+      # Console, set in the Render dashboard. The client secret is not needed.
+      # While it is empty the API answers 503 for Google sign-in and the
+      # frontend hides the button; nothing else is affected.
+      - key: GOOGLE_CLIENT_ID
         sync: false
 
       # Frontend and API are on different sites, so the cookie must be

@@ -32,7 +32,14 @@ export function announceSignedOut(path, response) {
         return;
     }
 
-    if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/register")) {
+    // A 401 from a sign-in attempt means "those credentials were wrong", not
+    // "the session ended", so it must not trigger the signed-out event.
+    const isSignInAttempt =
+        path.startsWith("/api/auth/login") ||
+        path.startsWith("/api/auth/register") ||
+        path.startsWith("/api/auth/google");
+
+    if (isSignInAttempt) {
         return;
     }
 
