@@ -65,6 +65,8 @@ test.before(async () => {
 test.after(async () => {
     resetStorageForTests();
     await stopDatabase();
+    // The temp folder is unique to this process, so this run can remove it.
+    fs.rmSync(config.uploadTempDir, { recursive: true, force: true });
 });
 
 test("the S3 driver is the active one and only encrypted bytes are uploaded", async () => {

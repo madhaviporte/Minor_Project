@@ -11,11 +11,28 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const test = require("node:test");
+
+// Values of every variable this module overwrites, so they can be put back
+// after the test file finishes.
+const originalEnv = {
+    NODE_ENV: process.env.NODE_ENV,
+    JWT_SECRET: process.env.JWT_SECRET,
+    STORAGE_DIR: process.env.STORAGE_DIR,
+    CLIENT_ORIGIN: process.env.CLIENT_ORIGIN,
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID
+};
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-jwt-secret-with-at-least-thirty-two-characters";
 process.env.STORAGE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "sfs-test-"));
 process.env.CLIENT_ORIGIN = "http://localhost:5173";
+
+// config/env.js loads Backend/.env, so a developer's local GOOGLE_CLIENT_ID
+// would otherwise change what POST /api/auth/google answers and make the
+// tests depend on that machine. Set before config is loaded, and empty, so the
+// option is deterministically switched off for every test file.
+process.env.GOOGLE_CLIENT_ID = "";
 
 const mongoose = require("mongoose");
 const request = require("supertest");
@@ -25,6 +42,17 @@ const { connectDatabase } = require("../config/db");
 const { createApp } = require("../app");
 
 const PBKDF2_ITERATIONS = 310000;
+
+// Restore the variables above once this test file's tests have all run.
+test.after(() => {
+    for (const [key, value] of Object.entries(originalEnv)) {
+        if (value === undefined) {
+            delete process.env[key];
+        } else {
+            process.env[key] = value;
+        }
+    }
+});
 
 /** Start a throwaway MongoDB and connect Mongoose to it. */
 async function startTestDatabase() {

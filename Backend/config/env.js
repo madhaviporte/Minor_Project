@@ -148,9 +148,15 @@ if (storageDriver === "s3") {
 // rejected file is never visible as a stored file. Local disk keeps that folder
 // inside STORAGE_DIR; object storage uses the OS temp folder, because the bytes
 // are uploaded and removed right away.
+// Under the test runner each process gets its own folder, so test files (and
+// parallel test runs) can never see each other's temporary uploads. Normal
+// deployments keep the single shared folder.
 const uploadTempDir =
     storageDriver === "s3"
-        ? path.join(os.tmpdir(), "sfs-upload-tmp")
+        ? path.join(
+              os.tmpdir(),
+              isTest ? `sfs-upload-tmp-${process.pid}` : "sfs-upload-tmp"
+          )
         : path.join(storageDir, ".tmp");
 
 module.exports = {

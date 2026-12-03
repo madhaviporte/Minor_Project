@@ -52,10 +52,15 @@ async function uploadFile(req, res, next) {
         return res.status(400).json({ message: "Please select an encrypted file." });
     }
 
+    // Multer's temporary copy is removed before any response is sent, so a
+    // client (or a later request) never sees a leftover temp file.
+    const tempPath = req.file.path;
+
     try {
         const metadata = validateUploadMetadata(req.body, req.file.size);
 
         if (!metadata.ok) {
+            await removeUploadedTempFile(tempPath);
             return res.status(400).json({ message: metadata.message });
         }
 
@@ -92,16 +97,18 @@ async function uploadFile(req, res, next) {
             fileName: record.originalName
         });
 
+        // The temporary copy is never needed once the upload succeeded. A
+        // missing file is fine here.
+        await removeUploadedTempFile(tempPath);
+
         return res.status(201).json({
             message: "Encrypted file uploaded successfully.",
             file: record.toPublicJSON()
         });
     } catch (error) {
+        // Clean up before the error handler writes the response, not after it.
+        await removeUploadedTempFile(tempPath);
         return next(error);
-    } finally {
-        // The temporary copy is never needed once the upload succeeded, and a
-        // rejected one must not stay on disk. A missing file is fine here.
-        await removeUploadedTempFile(req.file.path);
     }
 }
 

@@ -114,7 +114,17 @@ function createS3Driver({
             );
         } catch (error) {
             // Release the file handle before the caller unlinks the temp file.
-            body.destroy();
+            // The stream may still be opening, so wait until it is closed
+            // (or its open failed) - otherwise a late error would be raised
+            // after the caller has already removed the file.
+            if (!body.closed) {
+                await new Promise((resolve) => {
+                    body.once("error", resolve);
+                    body.once("close", resolve);
+                    body.destroy();
+                });
+            }
+
             logFailure("upload", error);
             throw error;
         }
