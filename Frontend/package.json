@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test": "node --test src/utils/fileEncryption.test.js src/utils/keyEncryption.test.js src/utils/sfs2.test.js",
+    "test": "node --test src/utils/fileEncryption.test.js src/utils/keyEncryption.test.js src/utils/sfs2.test.js src/utils/vaultSession.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
