@@ -18,6 +18,8 @@ const GOOGLE_UNAVAILABLE_MESSAGE =
 const GOOGLE_FAILED_MESSAGE = "Google sign-in failed. Please try again.";
 const GOOGLE_ACCOUNT_EXISTS_MESSAGE =
     "An account with this email already exists. Log in with your password instead.";
+const GOOGLE_LINKED_ELSEWHERE_MESSAGE =
+    "This Google account is already linked to a different account.";
 
 /**
  * POST /api/auth/register
@@ -105,10 +107,16 @@ async function login(req, res, next) {
  * The browser sends the ID token it received from Google Identity Services.
  * The token is checked in memory and never stored.
  *
+ * An account that already uses the same verified email is linked, not
+ * duplicated: Google has confirmed that the address (email_verified) belongs
+ * to the person signing in. Only `googleId` is written - the password hash,
+ * files and key pair are left untouched, so the account keeps working with its
+ * password.
+ *
  * Responses:
  *   400  no credential in the request
  *   401  the token (or its payload) is not acceptable
- *   409  a password account already uses this email - never linked silently
+ *   409  the email or the Google account already belongs to another account
  *   503  Google's signing keys could not be fetched (or Google is not configured)
  *   200  logged in with the existing session cookie
  */
@@ -152,37 +160,67 @@ async function googleLogin(req, res) {
         let user = await User.findOne({ googleId });
 
         if (!user) {
-            // 2. An account with this email that was created with a password.
-            // Automatic linking is refused: the Google response alone must not
-            // hand someone access to an existing password account.
+            // 2. An account that already uses this email, for example one made
+            // with a password. The service has already required Google's
+            // email_verified claim, so the address belongs to the person
+            // signing in and the Google id is linked to that account rather
+            // than creating a second account for the same person.
             const existing = await User.findOne({ email });
 
             if (existing) {
-                return res
-                    .status(409)
-                    .json({ message: GOOGLE_ACCOUNT_EXISTS_MESSAGE });
-            }
-
-            // 3. A brand new account. It has no password at all.
-            try {
-                user = await User.create({
-                    name: deriveDisplayName({ name, email }),
-                    email,
-                    googleId
-                });
-            } catch (error) {
-                if (!error || error.code !== 11000) {
-                    throw error;
-                }
-
-                // Two sign-ins raced: the same Google account was just created,
-                // or the email was taken in the meantime.
-                user = await User.findOne({ googleId });
-
-                if (!user) {
+                // That email is already tied to a different Google account, so
+                // this one must not take it over.
+                if (existing.googleId) {
                     return res
                         .status(409)
-                        .json({ message: GOOGLE_ACCOUNT_EXISTS_MESSAGE });
+                        .json({ message: GOOGLE_LINKED_ELSEWHERE_MESSAGE });
+                }
+
+                try {
+                    // Only googleId is written: save() sends just the modified
+                    // path, so the password hash, the encrypted key pair and
+                    // every other field stay exactly as they are.
+                    existing.googleId = googleId;
+                    user = await existing.save();
+                } catch (error) {
+                    if (!error || error.code !== 11000) {
+                        throw error;
+                    }
+
+                    // Two sign-ins raced and another request linked an account
+                    // first. Only the same email may be accepted here.
+                    const linked = await User.findOne({ googleId });
+
+                    if (!linked || linked.email !== email) {
+                        return res
+                            .status(409)
+                            .json({ message: GOOGLE_LINKED_ELSEWHERE_MESSAGE });
+                    }
+
+                    user = linked;
+                }
+            } else {
+                // 3. A brand new account. It has no password at all.
+                try {
+                    user = await User.create({
+                        name: deriveDisplayName({ name, email }),
+                        email,
+                        googleId
+                    });
+                } catch (error) {
+                    if (!error || error.code !== 11000) {
+                        throw error;
+                    }
+
+                    // Two sign-ins raced: the same Google account was just
+                    // created, or the email was taken in the meantime.
+                    user = await User.findOne({ googleId });
+
+                    if (!user) {
+                        return res
+                            .status(409)
+                            .json({ message: GOOGLE_ACCOUNT_EXISTS_MESSAGE });
+                    }
                 }
             }
         }

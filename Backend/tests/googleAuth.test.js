@@ -5,7 +5,8 @@ const {
     createApp,
     request,
     startTestDatabase,
-    registerUser
+    registerUser,
+    registerKeys
 } = require("./helpers");
 
 const User = require("../models/User");
@@ -372,18 +373,114 @@ test("a returning Google user logs in to the same account", async () => {
     );
 });
 
-test("an existing password account is refused with 409 and never linked", async () => {
-    const { body } = await registerUser(app, { email: "password.user@example.com" });
-    const before = await User.findOne({ email: body.email });
+test("a Google sign-in links to the existing password account instead of duplicating it", async () => {
+    const { agent, body } = await registerUser(app, {
+        email: "password.user@example.com"
+    });
+    const keys = await registerKeys(agent);
+    assert.equal(keys.response.status, 201);
+
+    const before = await User.findOne({ email: body.email }).select(
+        "+password +encryptedPrivateKey"
+    );
 
     assert.equal(before.googleId, undefined);
+    assert.ok(before.publicKey, "the account has a key pair to preserve");
 
     returnResult({
         ok: true,
         profile: {
             googleId: "google-would-link",
             email: body.email,
-            name: "Password User"
+            name: "Another Name"
+        }
+    });
+
+    const googleAgent = request.agent(app);
+    const response = await googleAgent
+        .post("/api/auth/google")
+        .send({ credential: "good-token" });
+
+    assert.equal(response.status, 200);
+    // The same account, logged in directly - no duplicate was created.
+    assert.equal(response.body.user.id, String(before._id));
+    // Existing account data is not overwritten.
+    assert.equal(response.body.user.name, before.name);
+    assert.equal(response.body.user.email, before.email);
+    assert.match(response.headers["set-cookie"][0], /sfs_session=/);
+
+    const after = await User.findOne({ email: body.email }).select(
+        "+password +encryptedPrivateKey"
+    );
+
+    assert.equal(String(after._id), String(before._id));
+    assert.equal(after.googleId, "google-would-link");
+    assert.equal(after.password, before.password);
+    assert.equal(after.publicKey, before.publicKey);
+    assert.equal(after.encryptedPrivateKey, before.encryptedPrivateKey);
+    assert.equal(String(after.keyCreatedAt), String(before.keyCreatedAt));
+    assert.equal(await User.countDocuments({ email: body.email }), 1);
+
+    // The cookie really is a working session for that account.
+    const me = await googleAgent.get("/api/auth/me");
+    assert.equal(me.status, 200);
+    assert.equal(me.body.user.id, String(before._id));
+
+    // The password still works after linking.
+    const login = await request(app)
+        .post("/api/auth/login")
+        .send({ email: body.email, password: body.password });
+    assert.equal(login.status, 200);
+});
+
+test("an unverified Google email logs nobody in and links nothing", async () => {
+    const { body } = await registerUser(app, {
+        email: "unverified.link@example.com"
+    });
+
+    // The real verification service runs with a faked Google answer: the
+    // email_verified rule must reject the token before the controller links.
+    const service = makeService(
+        makeClient({
+            payload: {
+                ...GOOD_PAYLOAD,
+                sub: "google-unverified",
+                email: body.email,
+                email_verified: false
+            }
+        })
+    );
+
+    googleAuth.verifyGoogleCredential = service.verifyGoogleCredential;
+
+    const response = await request(app)
+        .post("/api/auth/google")
+        .send({ credential: "unverified-token" });
+
+    assert.equal(response.status, 401);
+    assert.equal(response.headers["set-cookie"], undefined);
+
+    const user = await User.findOne({ email: body.email });
+    assert.equal(user.googleId, undefined);
+    assert.equal(await User.countDocuments({ email: body.email }), 1);
+});
+
+test("a Google account already linked to this email cannot be replaced by another one", async () => {
+    const { body } = await registerUser(app, {
+        email: "already.linked@example.com"
+    });
+
+    await User.updateOne(
+        { email: body.email },
+        { $set: { googleId: "google-first-account" } }
+    );
+
+    returnResult({
+        ok: true,
+        profile: {
+            googleId: "google-second-account",
+            email: body.email,
+            name: "Someone Else"
         }
     });
 
@@ -392,12 +489,14 @@ test("an existing password account is refused with 409 and never linked", async 
         .send({ credential: "good-token" });
 
     assert.equal(response.status, 409);
-    assert.match(response.body.message, /already exists/i);
+    assert.equal(
+        response.body.message,
+        "This Google account is already linked to a different account."
+    );
     assert.equal(response.headers["set-cookie"], undefined);
 
-    const after = await User.findOne({ email: body.email });
-    assert.equal(String(after._id), String(before._id));
-    assert.equal(after.googleId, undefined);
+    const user = await User.findOne({ email: body.email });
+    assert.equal(user.googleId, "google-first-account");
     assert.equal(await User.countDocuments({ email: body.email }), 1);
 });
 
