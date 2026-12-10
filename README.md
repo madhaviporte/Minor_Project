@@ -1,38 +1,81 @@
-# MINOR PROJECT PROGRESS REPORT
+# Secure File Storage with End-to-End Encryption
 
-## Secure File Storage with End-to-End Encryption
+A web-based secure file storage application that encrypts files in the browser before uploading them to the backend. It uses AES-256-GCM, PBKDF2, RSA-OAEP and SHA-256 to provide file encryption, key management and integrity verification. The application also supports encrypted file sharing between registered users.
 
-**Submitted by:** Madhavi Porte  
-**Roll Number:** 2023UG1102  
-**Programme:** B.Tech – Computer Science and Engineering  
-**Institute:** Indian Institute of Information Technology, Ranchi  
-**Project Domain:** Cryptography and Cloud Security  
-**Academic Year:** 2026–2027
+## Project Information
 
----
+- **Project Domain:** Cryptography and Cloud Security
+- **Frontend:** React.js, Vite
+- **Backend:** Node.js, Express.js
+- **Database:** MongoDB
+- **Current Storage:** Backend Local Storage
+- **Planned Storage:** AWS S3
 
 ## 1. Introduction
 
-Secure File Storage with End-to-End Encryption is a web-based application designed to protect users' files through encryption before storing them on a server.
+The main purpose of this project is to provide a secure way to store and share files over the internet.
 
-In traditional file storage systems, files may be stored in readable form, which can create privacy and security risks if unauthorized people gain access to the storage system.
+In traditional file storage systems, files may be stored in readable form on the server. This can create privacy risks if unauthorized people gain access to the storage system.
 
-The proposed application encrypts files in the browser before uploading them. The server stores encrypted data and does not require access to the original file contents or encryption passwords.
+In this application, files are encrypted in the browser before they are uploaded. The backend stores encrypted file data instead of the original readable files.
 
-The application also provides user authentication, secure key management, encrypted file storage, downloading and decryption functionality.
+The application also provides user authentication, encryption key management, file integrity verification and secure file sharing.
 
-## 2. Objectives
+## 2. Features
 
-The main objectives of this project are:
+### User Authentication
+- User registration and login.
+- Logout and session restoration.
+- Google Sign-In.
+- JWT-based authentication using HttpOnly cookies.
+- Existing account linking with verified Google accounts.
 
-1. To develop a secure web-based file storage application.
-2. To encrypt files before uploading them to the server.
-3. To implement AES-256-GCM for file encryption.
-4. To use PBKDF2 with SHA-256 for password-based key derivation.
-5. To implement RSA-OAEP for secure encryption key management.
-6. To ensure that the backend stores encrypted file data instead of readable original files.
-7. To provide secure user authentication and file management.
-8. To allow authorized users to download and recover their original files.
+### File Encryption
+- Browser-side file encryption using Web Crypto API.
+- AES-256-GCM encryption.
+- PBKDF2-SHA256 with 310,000 iterations.
+- Random salt and initialization vector.
+- Custom `.sfs` encrypted file format.
+
+### RSA-Based Key Management
+- RSA 2048-bit key pair generation.
+- RSA-OAEP with SHA-256.
+- Encrypted private-key storage using SFSK1.
+- Vault password-based private key unlocking.
+- Private key kept in browser memory while unlocked.
+
+### Hybrid Encryption (SFS2)
+- A fresh AES-256 key for every file.
+- File encryption using AES-256-GCM.
+- AES key wrapping using the user's RSA public key.
+- Browser-side decryption using the user's private key.
+
+### File Management
+- Encrypted file upload and download.
+- Stored file listing.
+- File search and filtering.
+- Sorting and pagination.
+- File deletion.
+- File activity records.
+- Maximum file size of 20 MB.
+
+### File Integrity Verification
+- SHA-256 hash generation.
+- Encrypted file integrity verification.
+- Plaintext integrity verification after decryption.
+- Download blocking when stored ciphertext does not match its recorded hash.
+
+### Secure File Sharing (SFS3)
+- Recipient lookup using registered email addresses.
+- Recipient public-key fingerprint display.
+- Encrypted key-envelope generation.
+- Outgoing Shares management.
+- Shared With Me page.
+- Recipient-side decryption and download.
+- Share revocation.
+- Maximum 25 active shares per file.
+
+SFS3 sharing works with SFS2 encrypted files. Existing SFS1 files are not supported by the current sharing workflow.
 
 ## 3. Technologies Used
 
@@ -41,176 +84,125 @@ The main objectives of this project are:
 | Frontend | React.js, Vite |
 | Backend | Node.js, Express.js |
 | Database | MongoDB |
-| Encryption | Web Crypto API |
+| Cryptography | Web Crypto API |
 | Symmetric Encryption | AES-256-GCM |
 | Asymmetric Encryption | RSA-OAEP |
 | Key Derivation | PBKDF2-SHA256 |
+| Integrity Verification | SHA-256 |
 | Authentication | Google Sign-In, JWT |
 | File Upload | Multer |
-| Backend Hosting | Render |
 | Frontend Hosting | Vercel |
+| Backend Hosting | Render |
+| Planned Cloud Storage | AWS S3 |
 
-## 4. System Implementation
+## 4. Encryption Formats
 
-### 4.1 User Authentication
+### SFS1 – Password-Based Encryption
 
-User authentication has been implemented to provide controlled access to the application.
+SFS1 uses a password to derive an encryption key through PBKDF2-SHA256. The file is then encrypted using AES-256-GCM.
 
-The system supports:
-- User registration using email and password.
-- Login and logout functionality.
-- JWT-based authentication using an HttpOnly cookie.
-- Google Sign-In using verified Google ID tokens.
-- Linking an existing password-based account with its verified Google account.
+### SFS2 – Hybrid Encryption
 
-### 4.2 File Encryption
+SFS2 generates a random AES-256 key for each file. The file is encrypted using AES-GCM, and the AES key is wrapped using the user's RSA public key.
 
-File encryption is performed in the browser using the Web Crypto API.
+### SFS3 – Secure File Sharing
 
-The initial encryption format, SFS1, uses:
-- AES-256-GCM encryption.
-- PBKDF2 with SHA-256.
-- 310,000 PBKDF2 iterations.
-- A random 16-byte salt.
-- A random 12-byte initialization vector (IV).
+SFS3 is used for sharing SFS2 files with another registered user. The sender's browser creates an encrypted envelope containing the file's AES key and file-binding information. The envelope is encrypted using the recipient's RSA public key.
 
-Encrypted files are stored using the custom `.sfs` file format.
+The recipient uses their private key to recover the AES key and decrypt the original file.
 
-### 4.3 RSA-Based Key Management
+## 5. System Architecture
 
-An RSA-OAEP key management mechanism has been implemented.
+The application follows a browser-to-backend architecture.
 
-- RSA 2048-bit key pair is generated in the browser.
-- The public key is stored on the server.
-- The private key is encrypted using a key derived from the vault password.
-- The encrypted private key is stored on the server.
-- The private key is unlocked in browser memory when required.
+1. The user logs in through the React frontend.
+2. The browser encrypts the selected file.
+3. The encrypted file is uploaded to the Express backend.
+4. The backend validates and stores the encrypted file.
+5. MongoDB stores file metadata and user information.
+6. During download, the browser verifies the file and decrypts it.
+7. During sharing, the browser creates a recipient-specific encrypted key envelope.
+8. The recipient decrypts the envelope and recovers the original file.
 
-### 4.4 Hybrid File Encryption (SFS2)
+The backend does not receive the original plaintext file or vault password during the normal encryption and decryption workflow.
 
-The SFS2 format uses hybrid encryption.
+## 6. Security Implementation
 
-- A new random AES-256 key is generated for each file.
-- The file is encrypted using AES-256-GCM.
-- The AES key is wrapped using the user's RSA public key.
-- During decryption, the RSA private key unwraps the AES key.
+The project includes the following security measures:
 
-This approach allows individual files to use separate encryption keys while maintaining account-level key management.
+- Browser-side encryption before upload.
+- HttpOnly authentication cookies.
+- File ownership verification.
+- Server-generated stored filenames.
+- Input validation.
+- Origin checking for protected requests.
+- Rate limits on selected authentication and sharing APIs.
+- SHA-256 integrity verification.
+- Private key protection using a vault password.
+- Encrypted key envelopes for file sharing.
+- Temporary file cleanup on failed operations.
 
-### 4.5 File Storage and Management
+## 7. Testing
 
-The application supports:
-- Uploading encrypted files.
-- Displaying stored files.
-- Showing file names, sizes and upload dates.
-- Downloading encrypted files.
-- Decrypting downloaded files.
-- Recovering original file contents.
+The latest reported automated test results are:
 
-The backend validates encrypted file structures before accepting uploads.
-
-### 4.6 Decryption Password Protection
-
-An additional password verification flow has been implemented.
-
-The application asks for the vault password every time the user initiates SFS2 decryption.
-
-After the decryption operation, the unlocked private key is cleared from application memory using the implemented cleanup mechanism.
-
-Incorrect passwords are rejected, and successful decryption recovers the original file.
-
-## 5. Work Completed
-
-The following work has been completed:
-
-1. Frontend and backend project setup.
-2. User registration and authentication.
-3. Google Sign-In integration.
-4. Existing account linking with verified Google email.
-5. Browser-side AES-256-GCM encryption.
-6. PBKDF2-based password key derivation.
-7. Custom SFS1 encrypted file format.
-8. RSA-OAEP key pair generation and management.
-9. Hybrid encryption using the SFS2 format.
-10. Encrypted file upload and storage.
-11. Stored file listing.
-12. Encrypted file download.
-13. Original file decryption and recovery.
-14. Vault password verification for each decryption.
-15. Frontend and backend testing.
-16. Deployment of the application using Vercel and Render.
-
-## 6. Testing and Preliminary Results
-
-The application has been tested locally and on the deployed website.
-
-| Test Case | Result |
+| Test | Result |
 |---|---|
-| User registration | Successful |
-| Email/password login | Successful |
-| User logout | Successful |
-| Session persistence | Successful |
-| Google account linking | Successful |
-| Vault lock and unlock | Successful |
-| File encryption | Successful |
-| Encrypted file upload | Successful |
-| Stored file listing | Successful |
-| Encrypted file download | Successful |
-| Correct password decryption | Successful |
-| Incorrect password rejection | Successful |
-| Repeated decryption password verification | Successful |
-| Original file recovery | Successful |
-| Dashboard access after logout | Successful |
+| Backend Tests | 151/151 Passed |
+| Frontend Tests | 115/115 Passed |
+| Frontend Lint | Passed |
+| Production Build | Passed |
 
-Automated test results reported during development:
+The main sharing workflow was also manually tested:
 
-- Backend: 87/87 tests passed after Google account linking changes.
-- Frontend: 44/44 tests passed after decryption password protection changes.
-- Frontend lint: Passed.
-- Frontend production build: Passed.
+- New PDF upload using SFS2.
+- Recipient lookup.
+- Share creation.
+- Shared file visibility in the recipient account.
+- Recipient-side decryption.
+- Original PDF download.
 
-These results indicate that the implemented functionality is working in the tested environment.
+Real AWS S3 integration, live Google Sign-In testing and complete automated browser testing are still pending.
 
-## 7. Current Progress
+## 8. Current Deployment
 
-The main application workflow has been implemented and deployed.
+**Frontend:** https://minor-project-green.vercel.app
 
-Users can register, log in, encrypt files in the browser, upload encrypted files, view stored files, download them and recover the original files through decryption.
+**Backend:** https://minor-project-7ef7.onrender.com
 
-The RSA-based key management and hybrid encryption mechanisms have also been implemented.
+The application is currently deployed using Vercel and Render.
 
-The application is currently using local file storage on the backend. The actual AWS S3 integration and production testing are still pending.
+The backend currently uses local file storage. The S3 storage driver has been implemented and tested with a fake in-memory client, but real AWS S3 bucket integration has not yet been completed.
 
-## 8. Challenges Faced
+## 9. Current Limitations
 
-During development, the following challenges were addressed:
+- Password-based registration does not currently verify email ownership.
+- JWT logout clears the browser cookie, but a copied token can remain valid until expiry.
+- Per-user storage quotas and dedicated upload/download limits are not implemented.
+- There is no vault password recovery mechanism.
+- Revocation cannot remove files already downloaded by recipients.
+- The stored SHA-256 reference is maintained by the same backend.
+- S3 integration has not yet been tested against a real AWS bucket.
+- Complete browser UI and mobile viewport testing is pending.
 
-1. Implementing browser-side file encryption using the Web Crypto API.
-2. Designing a custom encrypted file format.
-3. Managing encryption keys securely.
-4. Integrating AES-GCM encryption with RSA-OAEP key wrapping.
-5. Handling incorrect passwords and decryption errors.
-6. Maintaining secure authentication between frontend and backend.
-7. Configuring cross-origin requests and authentication cookies during deployment.
-8. Ensuring that existing encrypted files remain compatible after implementation changes.
+## 10. Future Improvements
 
-## 9. Future Work
+- Complete AWS S3 integration.
+- Improve responsive UI for desktop and mobile.
+- Add better storage management and monitoring.
+- Perform additional security and performance testing.
+- Improve account email verification.
+- Add storage quotas and additional rate limits.
+- Improve deployment reliability.
 
-The following improvements are planned:
+## 11. Conclusion
 
-1. Complete and test AWS S3 cloud storage integration.
-2. Improve long-term file storage reliability.
-3. Perform additional security and performance testing.
-4. Improve file management and user experience.
-5. Add further security monitoring and access controls.
-6. Evaluate the application under different file sizes and network conditions.
+The project has developed from a basic file encryption application into a multi-user secure file storage and sharing system.
 
-## 10. Conclusion
+It currently supports password-based encryption, RSA-based key management, hybrid encryption, file integrity verification, user authentication and encrypted file sharing.
 
-The project has successfully implemented the major components of a secure file storage application using browser-side encryption.
+The main encryption, upload, download and sharing workflows have been implemented and tested. The next development stage will focus on improving the user interface and integrating real AWS S3 cloud storage.
 
-AES-256-GCM, PBKDF2-SHA256 and RSA-OAEP are used to provide file encryption and encryption key management.
+---
 
-The application allows users to securely upload, store, download and recover encrypted files. The major functionality has been tested locally and on the deployed application.
-
-Further work will focus on cloud storage integration, reliability and additional security testing.
+**Project Status:** Core application and encrypted sharing implemented. UI improvements and real AWS S3 integration are the next development priorities.
