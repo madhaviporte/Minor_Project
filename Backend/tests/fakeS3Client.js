@@ -112,6 +112,30 @@ function createFakeS3Client() {
                         throw new FakeS3Error("NoSuchKey", 404);
                     }
 
+                    // A bounded range request, like the real service: only the
+                    // requested first bytes come back, with a 206 status.
+                    const range =
+                        typeof input.Range === "string"
+                            ? /^bytes=(\d+)-(\d+)$/.exec(input.Range)
+                            : null;
+
+                    if (range && !breakNextStream) {
+                        const start = Number(range[1]);
+                        const end = Math.min(
+                            Number(range[2]),
+                            Math.max(object.body.length - 1, 0)
+                        );
+                        const slice = object.body.subarray(start, end + 1);
+
+                        return {
+                            Body: Readable.from([slice]),
+                            ContentLength: slice.length,
+                            ContentRange: `bytes ${start}-${end}/${object.body.length}`,
+                            ContentType: object.contentType,
+                            $metadata: { httpStatusCode: 206 }
+                        };
+                    }
+
                     if (breakNextStream) {
                         breakNextStream = false;
 

@@ -1,4 +1,5 @@
 const config = require("../config/env");
+const { SHA256_PATTERN } = require("./integrity");
 
 /**
  * Small, dependency-free input validation helpers.
@@ -165,11 +166,42 @@ function isValidFileId(value) {
     return typeof value === "string" && OBJECT_ID_PATTERN.test(value);
 }
 
+/**
+ * The optional SHA-256 of the ORIGINAL file, sent by the browser next to an
+ * upload.
+ *
+ * It is optional so that older clients keep working, and so that uploading an
+ * already encrypted .sfs (where no plaintext exists) is still possible. When it
+ * is present it must be a real digest: a malformed value is rejected instead of
+ * being stored as an unusable "hash".
+ *
+ * The server can never confirm this value - it never sees the plaintext - so it
+ * is stored as a claim that only the browser can check after decryption.
+ *
+ * Returns { ok: true, value: string|null } or { ok: false, message }.
+ */
+function readOptionalSha256(value) {
+    if (value === undefined || value === null || String(value).trim() === "") {
+        return { ok: true, value: null };
+    }
+
+    const text = String(value).trim().toLowerCase();
+
+    if (!SHA256_PATTERN.test(text)) {
+        return failure(
+            "The original file hash must be a SHA-256 value of 64 hexadecimal characters."
+        );
+    }
+
+    return { ok: true, value: text };
+}
+
 module.exports = {
     validateRegistration,
     validateLogin,
     deriveDisplayName,
     validateUploadMetadata,
     sanitizeFileName,
-    isValidFileId
+    isValidFileId,
+    readOptionalSha256
 };

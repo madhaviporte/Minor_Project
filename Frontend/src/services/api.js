@@ -88,8 +88,14 @@ export async function requestJson(path, options = {}) {
     return body;
 }
 
-/** Fetch raw bytes (the encrypted .sfs download). */
-export async function requestBlob(path) {
+/**
+ * Fetch raw bytes (the encrypted .sfs download) plus the response headers.
+ *
+ * The headers matter for integrity: the server sends the SHA-256 of the bytes
+ * it just read from storage, and whether a stored hash existed at all.
+ * Returns { blob, headers }.
+ */
+export async function requestBlobDetailed(path) {
     let response;
 
     try {
@@ -111,7 +117,13 @@ export async function requestBlob(path) {
         );
     }
 
-    return response.blob();
+    return { blob: await response.blob(), headers: response.headers };
+}
+
+/** Fetch raw bytes (the encrypted .sfs download). */
+export async function requestBlob(path) {
+    const { blob } = await requestBlobDetailed(path);
+    return blob;
 }
 
 /** POST JSON with the usual headers. */

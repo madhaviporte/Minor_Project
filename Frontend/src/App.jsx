@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
 import FilesPage from "./pages/FilesPage";
+import SharedWithMe from "./pages/SharedWithMe";
 import NotFound from "./pages/NotFound";
 
 /**
@@ -43,6 +44,14 @@ function App() {
                                 element={
                                     <ProtectedRoute>
                                         <FilesPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route
+                                path="/shared"
+                                element={
+                                    <ProtectedRoute>
+                                        <SharedWithMe />
                                     </ProtectedRoute>
                                 }
                             />

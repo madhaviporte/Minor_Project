@@ -91,6 +91,14 @@ async function removeStoredFile(storedName) {
 }
 
 /**
+ * SHA-256 of one stored file, computed from the bytes as they are stored now.
+ * The caller compares it with the hash saved at upload time.
+ */
+async function hashStoredFile(storedName) {
+    return getDriver().hashStoredFile(storedName);
+}
+
+/**
  * Absolute path of a stored file. Only the local driver has one; object storage
  * has no path, so this returns null there. Kept for compatibility.
  */
@@ -100,6 +108,36 @@ function resolveStoredPath(storedName) {
     }
 
     return getDriver().resolveStoredPath(storedName);
+}
+
+/**
+ * First `length` bytes of one stored file, or null when they cannot be read.
+ *
+ * Used to tell which container a stored file really is (SFS1 or SFS2) without
+ * trusting anything the client claimed at upload time. Both drivers implement
+ * it: the local one reads from disk, the S3 one sends a bounded range request.
+ *
+ * A driver that cannot read the header answers null, and this returns null too,
+ * so the caller always fails closed rather than assuming a format.
+ *
+ * This only reads an existing object; it does not change how anything is
+ * stored.
+ */
+async function readStoredHead(storedName, length = 4) {
+    const current = getDriver();
+
+    if (typeof current.readStoredHead !== "function") {
+        return null;
+    }
+
+    try {
+        const head = await current.readStoredHead(storedName, length);
+
+        return head && head.length ? head : null;
+    } catch {
+        // Fail closed: a caller that cannot read the header must not guess.
+        return null;
+    }
 }
 
 /**
@@ -126,6 +164,8 @@ module.exports = {
     sendStoredFile,
     storedFileExists,
     removeStoredFile,
+    hashStoredFile,
+    readStoredHead,
     resolveStoredPath,
     removeUploadedTempFile,
     setS3ClientForTests,

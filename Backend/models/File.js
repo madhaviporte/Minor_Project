@@ -46,6 +46,28 @@ const fileSchema = new mongoose.Schema(
             maxlength: 120
         },
 
+        // ---- SHA-256 integrity (Phase 5) ----
+        // SHA-256 of the encrypted .sfs bytes, computed by the server from the
+        // upload it received. The browser never supplies this value, so it is
+        // the trusted baseline used on download.
+        // `null` for files uploaded before this feature existed.
+        encryptedSha256: {
+            type: String,
+            default: null,
+            match: /^[0-9a-f]{64}$/
+        },
+
+        // SHA-256 of the ORIGINAL file, computed in the browser BEFORE
+        // encryption. The server cannot recompute or verify it (it never has
+        // the plaintext), so this is a recorded claim. It is compared by the
+        // browser after decryption.
+        // `null` when no hash was sent, or for old records.
+        originalSha256: {
+            type: String,
+            default: null,
+            match: /^[0-9a-f]{64}$/
+        },
+
         uploadDate: {
             type: Date,
             default: () => new Date(),
@@ -76,6 +98,10 @@ fileSchema.methods.toPublicJSON = function toPublicJSON() {
         fileSize: this.fileSize,
         encryptedFileSize: this.encryptedFileSize,
         mimeType: this.mimeType,
+        // Both hashes are safe to show: a hash reveals nothing about the
+        // contents, and the user needs them for the integrity checks.
+        encryptedSha256: this.encryptedSha256 || null,
+        originalSha256: this.originalSha256 || null,
         uploadDate: this.uploadDate
     };
 };

@@ -13,7 +13,9 @@ import {
 } from "../utils/fileDecryption";
 import { encryptFileSfs2 } from "../utils/sfs2Encryption";
 import { MAX_CONTAINER_OVERHEAD } from "../utils/sfs2Format";
+import { shouldUploadHybrid } from "../utils/uploadFormat";
 import { downloadFile } from "../utils/downloadFile";
+import { sha256Hex } from "../utils/integrity";
 import { formatFileSize } from "../utils/formatFileSize";
 import { MAX_UPLOAD_BYTES } from "../services/api";
 import { uploadEncryptedFile } from "../services/fileService";
@@ -129,11 +131,14 @@ function StatusMessage({ status, busy }) {
  * Encryption always happens here, in the browser. The backend receives only
  * the resulting .sfs bytes plus the display name and sizes.
  *
- * Phase 2B: when the account's key pair exists and its private key is unlocked,
- * "Encrypt & upload" writes the hybrid SFS2 container (a fresh AES-256 key per
- * file, wrapped with the user's RSA public key) instead of the password based
- * SFS1 container. When the vault is locked or missing, the card says so and the
- * existing password flow is used - it never silently pretends to be hybrid.
+ * Phase 2B: when the account has a key pair, "Encrypt & upload" writes the
+ * hybrid SFS2 container (a fresh AES-256 key per file, wrapped with the
+ * user's RSA public key) instead of the password based SFS1 container.
+ *
+ * Only the public key is needed, so a locked vault does not change the format.
+ * Asking for an unlocked vault here was the bug: after a normal login the form
+ * quietly wrote SFS1 files, and the share dialog refused them later. The
+ * portable "Encrypt & download copy" action still writes SFS1 on purpose.
  */
 function UploadPanel({ onUploaded }) {
     const { status: keyStatus, metadata: keyMetadata, privateKey } = useKeys();
@@ -161,7 +166,12 @@ function UploadPanel({ onUploaded }) {
     const [sfsPassword, setSfsPassword] = useState("");
     const [decryptStatus, setDecryptStatus] = useState({ message: "", type: "info" });
 
-    const hybridUpload = vaultUnlocked && !portableMode;
+    // A locked vault is fine: hybrid encryption uses only the public key.
+    const hybridUpload = shouldUploadHybrid({
+        keyStatus,
+        metadata: keyMetadata,
+        portableMode
+    });
     const passwordRequired = !hybridUpload;
 
     function showEncryptStatus(message, type = "info") {
@@ -255,6 +265,11 @@ function UploadPanel({ onUploaded }) {
         let uploadMimeType = mimeType;
 
         try {
+            // Hash the ORIGINAL bytes before encryption. Only this browser can
+            // do that, and only this browser can check it again after
+            // decryption, so the server stores it as a claim, not as proof.
+            const originalSha256 = await sha256Hex(file);
+
             let encryptedBytes;
 
             if (hybridUpload) {
@@ -297,7 +312,8 @@ function UploadPanel({ onUploaded }) {
                 {
                     originalName: uploadName,
                     originalSize,
-                    mimeType: uploadMimeType
+                    mimeType: uploadMimeType,
+                    originalSha256
                 },
                 (progress) => setUploadProgress(progress)
             );
@@ -308,8 +324,8 @@ function UploadPanel({ onUploaded }) {
 
             showEncryptStatus(
                 hybridUpload
-                    ? `"${uploadName}" was encrypted with hybrid encryption (SFS2) and uploaded. The server received only encrypted bytes - never the file, your AES key, your private key or your vault password.`
-                    : `"${originalName}" was encrypted and uploaded. The server received only encrypted bytes - never the file itself or your password.`,
+                    ? `"${uploadName}" was encrypted with hybrid encryption (SFS2) and uploaded. The server received only encrypted bytes - never the file, your AES key, your private key or your vault password. Its SHA-256 hash was recorded so the download and decryption can be verified later.`
+                    : `"${originalName}" was encrypted and uploaded. The server received only encrypted bytes - never the file itself or your password. Its SHA-256 hash was recorded so the download and decryption can be verified later.`,
                 "success"
             );
 
@@ -527,10 +543,11 @@ function UploadPanel({ onUploaded }) {
         if (hybridUpload) {
             return (
                 <p className="hint">
-                    <Icon name="lock" size={15} /> Your key vault is unlocked, so
+                    <Icon name="lock" size={15} /> This account has a key pair, so
                     uploads use hybrid encryption (SFS2): a fresh AES-256 key per
-                    file, wrapped with your RSA public key. The AES key, your
-                    private key and your vault password never leave this browser.
+                    file, wrapped with your RSA public key. The lock state does
+                    not matter - the AES key, your private key and your vault
+                    password never leave this browser.
                 </p>
             );
         }
@@ -558,10 +575,9 @@ function UploadPanel({ onUploaded }) {
         if (keyStatus === "locked" && !portableMode) {
             return (
                 <p className="hint">
-                    Your key pair is locked, so hybrid encryption (SFS2) is not
-                    available. Unlock your vault password to upload with your
-                    public key; until then the password based (SFS1) encryption
-                    below is used.
+                    This account&apos;s stored key pair has no usable public key,
+                    so hybrid encryption (SFS2) is not available. The password
+                    based (SFS1) encryption below is used instead.
                 </p>
             );
         }

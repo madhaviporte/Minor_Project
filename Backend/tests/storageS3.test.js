@@ -204,6 +204,56 @@ test("permission errors are reported normally instead of looking like a missing 
     });
 });
 
+test("the head reader asks for a bounded range and returns the magic bytes", async () => {
+    const encrypted = Buffer.concat([Buffer.from("SFS2", "ascii"), Buffer.alloc(200, 9)]);
+    const localPath = createTempFile(encrypted);
+    const { client, driver } = createDriver();
+
+    try {
+        await driver.saveUploadedFile(localPath, STORED_NAME);
+
+        const head = await driver.readStoredHead(STORED_NAME, 4);
+
+        assert.ok(head, "the head must be readable");
+        assert.equal(head.length, 4);
+        assert.equal(head.toString("ascii"), "SFS2");
+
+        // Only four bytes were requested: the object is never downloaded whole.
+        const get = client
+            .calls.filter((call) => call.command === "GetObject")
+            .at(-1);
+        assert.equal(get.input.Range, "bytes=0-3");
+    } finally {
+        fs.rmSync(path.dirname(localPath), { recursive: true, force: true });
+    }
+});
+
+test("the head reader fails closed for missing, denied and broken objects", async () => {
+    const localPath = createTempFile(Buffer.from("SFS1 password file"));
+    const { client, driver } = createDriver();
+
+    try {
+        // Missing object.
+        assert.equal(await driver.readStoredHead(STORED_NAME, 4), null);
+
+        await driver.saveUploadedFile(localPath, STORED_NAME);
+
+        // Permission failure: never a guess, never a thrown error.
+        client.failNext("GetObject", new FakeS3Error("AccessDenied", 403));
+        assert.equal(await driver.readStoredHead(STORED_NAME, 4), null);
+
+        // A stream that breaks mid-read: the body ends before 16 bytes, so the
+        // driver answers null instead of handing back a truncated header.
+        client.breakNextDownloadStream();
+        assert.equal(await driver.readStoredHead(STORED_NAME, 16), null);
+
+        // Unsafe stored name.
+        assert.equal(await driver.readStoredHead("../../etc/passwd", 4), null);
+    } finally {
+        fs.rmSync(path.dirname(localPath), { recursive: true, force: true });
+    }
+});
+
 test("content-disposition keeps a readable name for non-ASCII files", () => {
     const header = contentDisposition("rapport-\u00e9t\u00e9.pdf.sfs");
 

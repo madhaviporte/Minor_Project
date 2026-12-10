@@ -1,4 +1,5 @@
 import FileManager from "../components/FileManager";
+import OutgoingShares from "../components/OutgoingShares";
 
 /**
  * "My Stored Files" page: the same file manager as the dashboard, without the
@@ -18,9 +19,11 @@ function FilesPage() {
 
             <FileManager
                 title="Stored files"
-                description="Only files that belong to your account are listed."
+                description="Only files that belong to your account are listed. Share gives another account access to one encrypted file."
                 limit={10}
             />
+
+            <OutgoingShares />
         </>
     );
 }

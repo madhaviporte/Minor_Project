@@ -2,7 +2,7 @@ import {
     API_URL,
     ApiError,
     announceSignedOut,
-    requestBlob,
+    requestBlobDetailed,
     requestJson
 } from "./api";
 
@@ -22,6 +22,14 @@ function buildUploadForm(file, metadata) {
         "mimeType",
         metadata.mimeType || "application/octet-stream"
     );
+
+    // SHA-256 of the original file, computed in the browser before encryption.
+    // The server stores it but cannot verify it, so it is only compared again
+    // here after decryption. Omitted when there is no plaintext (uploading an
+    // existing .sfs file).
+    if (metadata.originalSha256) {
+        formData.append("originalSha256", metadata.originalSha256);
+    }
 
     return formData;
 }
@@ -149,9 +157,31 @@ export async function getFiles({
     return requestJson(`/api/files?${params.toString()}`);
 }
 
+/**
+ * Download the encrypted bytes of one stored file, with the server's integrity
+ * headers.
+ *
+ * Returns { blob, sha256, status }:
+ *   sha256  the SHA-256 the server computed from the stored bytes
+ *   status  "verified"   the server compared it with the hash saved at upload
+ *           "unverified" the file was uploaded before hashes were recorded
+ */
+export async function downloadEncryptedFileWithIntegrity(fileId) {
+    const { blob, headers } = await requestBlobDetailed(
+        `/api/files/${encodeURIComponent(fileId)}`
+    );
+
+    return {
+        blob,
+        sha256: (headers.get("x-content-sha256") || "").toLowerCase(),
+        status: (headers.get("x-integrity-status") || "unknown").toLowerCase()
+    };
+}
+
 /** Download the encrypted bytes of one stored file. */
 export async function downloadEncryptedFile(fileId) {
-    return requestBlob(`/api/files/${encodeURIComponent(fileId)}`);
+    const { blob } = await downloadEncryptedFileWithIntegrity(fileId);
+    return blob;
 }
 
 /** Delete one stored file (the encrypted bytes and the database record). */

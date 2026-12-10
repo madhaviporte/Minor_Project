@@ -3,14 +3,17 @@ import { Link } from "react-router-dom";
 
 import Icon from "./Icon";
 import DecryptDialog from "./DecryptDialog";
+import ShareDialog from "./ShareDialog";
 import { describeFileType } from "../utils/fileType";
 import { formatFileSize } from "../utils/formatFileSize";
 import { downloadFile } from "../utils/downloadFile";
 import {
     deleteStoredFile,
-    downloadEncryptedFile,
+    downloadEncryptedFileWithIntegrity,
     getFiles
 } from "../services/fileService";
+import { hashesMatch, sha256Hex, shortHash } from "../utils/integrity";
+import { shareBlockReason } from "../utils/shareFlow";
 
 const TYPE_OPTIONS = [
     { value: "", label: "All types" },
@@ -72,6 +75,7 @@ function FileManager({
 
     const [busyId, setBusyId] = useState("");
     const [decryptTarget, setDecryptTarget] = useState(null);
+    const [shareTarget, setShareTarget] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
 
     // The search text that is currently applied. Used so the debounce below
@@ -143,11 +147,32 @@ function FileManager({
         setBusyId(file.fileId);
 
         try {
-            const encryptedBlob = await downloadEncryptedFile(file.fileId);
+            const {
+                blob: encryptedBlob,
+                sha256: serverSha256,
+                status: integrityStatus
+            } = await downloadEncryptedFileWithIntegrity(file.fileId);
+
+            // Additional check in the browser: hash the bytes that actually
+            // arrived and compare them with the hash the server reported.
+            const localSha256 = await sha256Hex(encryptedBlob);
+
+            if (!serverSha256 || !hashesMatch(localSha256, serverSha256)) {
+                throw new Error(
+                    "The downloaded file failed its SHA-256 integrity check (the bytes received do not match the hash the server reported), so it was not saved."
+                );
+            }
+
             downloadFile(encryptedBlob, `${file.originalName}.sfs`);
+
+            const shaNote = `SHA-256 ${shortHash(localSha256)}...`;
+
             setStatus({
                 type: "success",
-                message: `Downloaded "${file.originalName}.sfs". Use Decrypt to restore the original file.`
+                message:
+                    integrityStatus === "verified"
+                        ? `Downloaded "${file.originalName}.sfs" and verified it (${shaNote} matches the hash recorded at upload). Use Decrypt to restore the original file.`
+                        : `Downloaded "${file.originalName}.sfs". The browser matched the server's hash (${shaNote}), but this file was stored before hashes were recorded, so it cannot be compared with the original upload.`
             });
 
             // The backend recorded a download for this file.
@@ -393,6 +418,26 @@ function FileManager({
                                             <span className="file-meta">
                                                 {formatUploadDate(file.uploadDate)}
                                             </span>
+                                            <span
+                                                className="file-meta-dot"
+                                                aria-hidden="true"
+                                            >
+                                                &middot;
+                                            </span>
+                                            <span
+                                                className="file-meta"
+                                                title={
+                                                    file.encryptedSha256
+                                                        ? `SHA-256 ${file.encryptedSha256}`
+                                                        : "No stored hash: uploaded before integrity checking"
+                                                }
+                                            >
+                                                {file.encryptedSha256
+                                                    ? `SHA-256 ${shortHash(
+                                                          file.encryptedSha256
+                                                      )}`
+                                                    : "SHA-256 not recorded"}
+                                            </span>
                                         </span>
                                     </div>
 
@@ -421,6 +466,25 @@ function FileManager({
                                         >
                                             <Icon name="key" size={15} />
                                             Decrypt
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            className="btn btn-small btn-outline"
+                                            onClick={() => setShareTarget(file)}
+                                            disabled={
+                                                rowBusy ||
+                                                loading ||
+                                                Boolean(shareBlockReason(file))
+                                            }
+                                            aria-label={`Share ${file.originalName}`}
+                                            title={
+                                                shareBlockReason(file) ||
+                                                "Share this file with another account"
+                                            }
+                                        >
+                                            <Icon name="user" size={15} />
+                                            Share
                                         </button>
 
                                         <button
@@ -478,6 +542,14 @@ function FileManager({
                 <DecryptDialog
                     file={decryptTarget}
                     onClose={() => setDecryptTarget(null)}
+                    onDone={(message) => setStatus({ type: "success", message })}
+                />
+            )}
+
+            {shareTarget && (
+                <ShareDialog
+                    file={shareTarget}
+                    onClose={() => setShareTarget(null)}
                     onDone={(message) => setStatus({ type: "success", message })}
                 />
             )}

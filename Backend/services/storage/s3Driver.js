@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const fs = require("fs");
 const { pipeline } = require("stream/promises");
 
@@ -61,6 +62,49 @@ function contentDisposition(fileName) {
     const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
 
     return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/**
+ * Read at most `size` bytes from a GetObject response body.
+ *
+ * The SDK's Node body supports transformToByteArray(); older or injected
+ * clients may only expose an async iterator. Both are handled, and the loop
+ * stops after `size` bytes so an S3-compatible store that ignores the Range
+ * header still cannot make the server read a whole object.
+ */
+async function readHeadBytes(body, size) {
+    if (!body) {
+        return null;
+    }
+
+    if (typeof body.transformToByteArray === "function") {
+        return Buffer.from(await body.transformToByteArray()).subarray(0, size);
+    }
+
+    if (typeof body[Symbol.asyncIterator] === "function") {
+        const chunks = [];
+        let total = 0;
+
+        for await (const chunk of body) {
+            const bytes = Buffer.from(chunk);
+
+            chunks.push(bytes);
+            total += bytes.length;
+
+            if (total >= size) {
+                break;
+            }
+        }
+
+        // Stop the response body early when the store sent more than asked.
+        if (typeof body.destroy === "function") {
+            body.destroy();
+        }
+
+        return Buffer.concat(chunks).subarray(0, size);
+    }
+
+    return null;
 }
 
 function createS3Driver({
@@ -170,6 +214,91 @@ function createS3Driver({
     }
 
     /**
+     * SHA-256 of the stored object.
+     *
+     * The object is read once on the server and hashed before it is streamed
+     * to the browser, so a damaged object is never sent. With S3 this costs one
+     * extra read of the object; the 20 MB limit keeps that reasonable.
+     */
+    async function hashStoredFile(storedName) {
+        const key = buildObjectKey(prefix, storedName);
+        let object;
+
+        try {
+            object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+        } catch (error) {
+            if (isNotFound(error)) {
+                const notFound = new Error(
+                    "File not found in storage. It may have been removed."
+                );
+                notFound.status = 404;
+                throw notFound;
+            }
+
+            logFailure("hash", error);
+            throw error;
+        }
+
+        const hash = crypto.createHash("sha256");
+
+        try {
+            for await (const chunk of object.Body) {
+                hash.update(chunk);
+            }
+        } catch (error) {
+            logFailure("hash stream", error);
+            throw error;
+        }
+
+        return hash.digest("hex");
+    }
+
+    /**
+     * First bytes of a stored object, or null when they cannot be read.
+     *
+     * Only a bounded range is requested, so checking a 4-byte magic number
+     * never downloads the whole object. Every failure (missing key, denied
+     * access, a broken stream, an unexpected response) answers null, so the
+     * caller fails closed instead of assuming the container type.
+     */
+    async function readStoredHead(storedName, length = 4) {
+        const size = Math.max(1, Math.min(Number(length) || 4, 32));
+        let key;
+
+        try {
+            key = buildObjectKey(prefix, storedName);
+        } catch {
+            return null;
+        }
+
+        let object;
+
+        try {
+            object = await s3.send(
+                new GetObjectCommand({
+                    Bucket: bucket,
+                    Key: key,
+                    Range: `bytes=0-${size - 1}`
+                })
+            );
+        } catch (error) {
+            if (!isNotFound(error)) {
+                logFailure("head read", error);
+            }
+
+            return null;
+        }
+
+        try {
+            const head = await readHeadBytes(object.Body, size);
+            return head && head.length ? head : null;
+        } catch (error) {
+            logFailure("head read stream", error);
+            return null;
+        }
+    }
+
+    /**
      * Stream one object to the client with the same headers the local driver
      * sends. If the stream breaks after the headers are already on the wire,
      * the connection is destroyed so a truncated body cannot be mistaken for a
@@ -220,6 +349,8 @@ function createS3Driver({
         saveUploadedFile,
         storedFileExists,
         removeStoredFile,
+        hashStoredFile,
+        readStoredHead,
         sendStoredFile
     };
 }

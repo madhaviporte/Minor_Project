@@ -67,6 +67,15 @@ function AppHeader() {
                         <Icon name="folder" size={15} />
                         My Stored Files
                     </NavLink>
+                    <NavLink
+                        to="/shared"
+                        className={({ isActive }) =>
+                            isActive ? "nav-link nav-link-active" : "nav-link"
+                        }
+                    >
+                        <Icon name="user" size={15} />
+                        Shared With Me
+                    </NavLink>
                 </nav>
             )}
 

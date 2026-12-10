@@ -1310,7 +1310,9 @@ p {
 
 .file-item-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
     flex: none;
     margin-left: auto;
@@ -1714,6 +1716,41 @@ p {
     justify-content: flex-end;
     gap: 10px;
     margin-top: 4px;
+}
+
+/* ---------- share dialog ---------- */
+
+.recipient-card {
+    display: grid;
+    gap: 3px;
+
+    padding: 12px 14px;
+
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.recipient-name {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.recipient-line {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.fingerprint {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.76rem;
+    letter-spacing: 0.04em;
+    color: var(--ink-soft);
 }
 
 /* ---------- footer ---------- */

@@ -9,7 +9,13 @@ import {
 } from "../utils/fileDecryption";
 import { withVaultKey } from "../utils/vaultSession";
 import { downloadFile } from "../utils/downloadFile";
-import { downloadEncryptedFile } from "../services/fileService";
+import {
+    hashesMatch,
+    isSha256Hex,
+    sha256Hex,
+    shortHash
+} from "../utils/integrity";
+import { downloadEncryptedFileWithIntegrity } from "../services/fileService";
 
 /**
  * Ask for the vault password, then decrypt one stored file in the browser.
@@ -61,7 +67,21 @@ function DecryptDialog({ file, onClose, onDone }) {
         setError("");
 
         try {
-            const encryptedBlob = await downloadEncryptedFile(file.fileId);
+            const {
+                blob: encryptedBlob,
+                sha256: serverSha256,
+                status: integrityStatus
+            } = await downloadEncryptedFileWithIntegrity(file.fileId);
+
+            // Repeat the server's check on the bytes that actually arrived, so
+            // a damaged transfer is caught before any decryption is tried.
+            const downloadedSha256 = await sha256Hex(encryptedBlob);
+
+            if (!serverSha256 || !hashesMatch(downloadedSha256, serverSha256)) {
+                throw new Error(
+                    "The downloaded file failed its SHA-256 integrity check (the bytes received do not match the hash the server reported). It was not decrypted."
+                );
+            }
 
             const encryptedFile = new File(
                 [encryptedBlob],
@@ -98,8 +118,37 @@ function DecryptDialog({ file, onClose, onDone }) {
 
             const restoredName = result.fileName || file.originalName;
 
+            // End-to-end check: does the recovered plaintext still hash to the
+            // value the browser recorded before encryption? Only a file with no
+            // recorded hash (an older upload) can skip this.
+            let integrityNote;
+
+            if (isSha256Hex(file.originalSha256)) {
+                const recoveredSha256 = await sha256Hex(result.data);
+
+                if (!hashesMatch(recoveredSha256, file.originalSha256)) {
+                    throw new Error(
+                        `The decrypted file's SHA-256 (${shortHash(
+                            recoveredSha256
+                        )}...) does not match the hash recorded at upload (${shortHash(
+                            file.originalSha256
+                        )}...), so the file was not saved.`
+                    );
+                }
+
+                integrityNote = `SHA-256 of the recovered file matches the original (${shortHash(
+                    recoveredSha256
+                )}...).`;
+            } else if (integrityStatus === "unverified") {
+                integrityNote =
+                    "No original SHA-256 was recorded for this file (uploaded before integrity checking), so the recovered content could not be compared.";
+            } else {
+                integrityNote =
+                    "No original SHA-256 is stored for this file, so the recovered content could not be compared.";
+            }
+
             downloadFile(result.data, restoredName);
-            onDone(`Decrypted and downloaded "${restoredName}".`);
+            onDone(`Decrypted and downloaded "${restoredName}". ${integrityNote}`);
             onClose();
         } catch (decryptError) {
             setError(decryptError.message);

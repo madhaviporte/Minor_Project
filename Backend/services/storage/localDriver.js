@@ -3,6 +3,7 @@ const path = require("path");
 
 const config = require("../../config/env");
 const { isSafeStoredName } = require("./storageName");
+const { sha256File } = require("../../utils/integrity");
 
 /**
  * Local disk storage driver - the original behaviour of this project.
@@ -105,6 +106,66 @@ function createLocalDriver({ storageDir = config.storageDir } = {}) {
     }
 
     /**
+     * SHA-256 of the stored bytes, read straight from disk.
+     * Used to re-check a file before it is sent to the browser.
+     */
+    async function hashStoredFile(storedName) {
+        const fullPath = resolveStoredPath(storedName, root);
+
+        if (!fullPath) {
+            const error = new Error("File not found in storage. It may have been removed.");
+            error.status = 404;
+            throw error;
+        }
+
+        try {
+            return await sha256File(fullPath);
+        } catch (error) {
+            if (error.code === "ENOENT") {
+                const notFound = new Error(
+                    "File not found in storage. It may have been removed."
+                );
+                notFound.status = 404;
+                throw notFound;
+            }
+
+            throw error;
+        }
+    }
+
+    /**
+     * First bytes of a stored file, or null when they cannot be read.
+     *
+     * A missing object, an unsafe name and an unreadable file all answer null:
+     * the caller only uses this to check the container type and must fail
+     * closed when it cannot.
+     */
+    async function readStoredHead(storedName, length = 4) {
+        const fullPath = resolveStoredPath(storedName, root);
+
+        if (!fullPath) {
+            return null;
+        }
+
+        let handle = null;
+
+        try {
+            handle = await fs.open(fullPath, "r");
+
+            const buffer = Buffer.alloc(length);
+            const { bytesRead } = await handle.read(buffer, 0, length, 0);
+
+            return bytesRead ? buffer.subarray(0, bytesRead) : null;
+        } catch {
+            return null;
+        } finally {
+            if (handle) {
+                await handle.close().catch(() => {});
+            }
+        }
+    }
+
+    /**
      * Send one stored file. res.download keeps the existing response behaviour
      * (attachment name, no-store, nosniff) and reports stream errors through
      * its callback instead of crashing the process.
@@ -153,6 +214,8 @@ function createLocalDriver({ storageDir = config.storageDir } = {}) {
         saveUploadedFile,
         storedFileExists,
         removeStoredFile,
+        hashStoredFile,
+        readStoredHead,
         sendStoredFile,
         resolveStoredPath: (storedName) => resolveStoredPath(storedName, root)
     };

@@ -12,6 +12,7 @@ process.env.S3_REGION = "us-east-1";
 process.env.S3_PREFIX = "files";
 
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const test = require("node:test");
 
@@ -41,6 +42,32 @@ let s3;
 const plainText = Buffer.from(
     "Confidential figures. Marker: PLAINTEXT-MUST-NEVER-REACH-S3-77"
 );
+
+/** A real SFS3 envelope for the recipient's 2048-bit key (81-byte payload). */
+function makeSfs3Envelope(publicKeyBase64, fileId) {
+    const payload = Buffer.alloc(81);
+
+    payload.write("SFS3", 0, "ascii");
+    payload[4] = 1;
+    Buffer.from(fileId, "hex").copy(payload, 5);
+    crypto.randomBytes(32).copy(payload, 17);
+    crypto.randomBytes(32).copy(payload, 49);
+
+    return crypto
+        .publicEncrypt(
+            {
+                key: crypto.createPublicKey({
+                    key: Buffer.from(publicKeyBase64, "base64"),
+                    format: "der",
+                    type: "spki"
+                }),
+                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+                oaepHash: "sha256"
+            },
+            payload
+        )
+        .toString("base64");
+}
 
 function binaryParser(res, callback) {
     const chunks = [];
@@ -303,6 +330,82 @@ test("when the database write fails, the uploaded object is removed again", asyn
     );
     assert.equal(s3.keysFor("DeleteObject").length > 0, true);
     assert.deepEqual(tempUploads(), []);
+});
+
+test("sharing on S3 reads only a byte range, and a shared download still verifies", async () => {
+    const owner = await registerUser(app);
+    const ownerKeys = await registerKeys(owner.agent);
+    const recipient = await registerUser(app);
+    const recipientKeys = await registerKeys(recipient.agent);
+
+    const plain = Buffer.from("s3 shared payload");
+    const sfs2 = makeSfs2(plain, {
+        publicKey: ownerKeys.publicKey,
+        fileName: "s3-shared.pdf",
+        mimeType: "application/pdf"
+    });
+
+    const upload = await uploadEncrypted(owner.agent, sfs2, {
+        originalName: "s3-shared.pdf",
+        originalSize: plain.length,
+        mimeType: "application/pdf"
+    });
+    assert.equal(upload.status, 201);
+
+    const fileId = upload.body.file.fileId;
+
+    const share = await owner.agent.post("/api/shares").send({
+        fileId,
+        recipientId: recipient.response.body.user.id,
+        sfs3Key: makeSfs3Envelope(recipientKeys.publicKey, fileId)
+    });
+
+    assert.equal(share.status, 201, JSON.stringify(share.body));
+
+    // The format check on S3 must be a bounded range read, not a full object
+    // download and not a guess.
+    const rangeGet = s3.calls
+        .filter((call) => call.command === "GetObject" && call.input.Range)
+        .at(-1);
+
+    assert.ok(rangeGet, "share creation must read the object header");
+    assert.equal(rangeGet.input.Range, "bytes=0-3");
+
+    const download = await recipient.agent
+        .get(`/api/shares/${share.body.share.shareId}/download`)
+        .buffer()
+        .parse(binaryParser);
+
+    assert.equal(download.status, 200);
+    assert.ok(download.body.equals(sfs2), "the shared bytes must be the stored bytes");
+    assert.match(download.headers["x-content-sha256"], /^[0-9a-f]{64}$/);
+    assert.equal(download.headers["x-integrity-status"], "verified");
+});
+
+test("SFS1 files are still rejected when sharing on the S3 driver", async () => {
+    const owner = await registerUser(app);
+    const recipient = await registerUser(app);
+    const recipientKeys = await registerKeys(recipient.agent);
+
+    const plain = Buffer.from("password protected");
+    const sfs1 = makeSfs(plain, "old-notes.txt");
+
+    const upload = await uploadEncrypted(owner.agent, sfs1, {
+        originalName: "old-notes.txt",
+        originalSize: plain.length,
+        mimeType: "text/plain"
+    });
+    assert.equal(upload.status, 201);
+
+    const fileId = upload.body.file.fileId;
+    const response = await owner.agent.post("/api/shares").send({
+        fileId,
+        recipientId: recipient.response.body.user.id,
+        sfs3Key: makeSfs3Envelope(recipientKeys.publicKey, fileId)
+    });
+
+    assert.equal(response.status, 409);
+    assert.match(response.body.message, /SFS2/i);
 });
 
 test("every file route still requires a session on the S3 driver", async () => {

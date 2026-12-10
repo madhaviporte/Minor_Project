@@ -1,14 +1,18 @@
 const File = require("../models/File");
+const Share = require("../models/Share");
 const {
     isValidFileId,
-    validateUploadMetadata
+    validateUploadMetadata,
+    readOptionalSha256
 } = require("../utils/validation");
+const { sha256File, sha256Equals } = require("../utils/integrity");
 const {
     saveUploadedFile,
     sendStoredFile,
     removeStoredFile,
     removeUploadedTempFile,
-    storedFileExists
+    storedFileExists,
+    hashStoredFile
 } = require("../services/storageService");
 const { recordActivity } = require("../services/activityService");
 
@@ -64,6 +68,21 @@ async function uploadFile(req, res, next) {
             return res.status(400).json({ message: metadata.message });
         }
 
+        // SHA-256 of the original file, computed in the browser before
+        // encryption. Optional, and never trusted by the server: it is stored
+        // so the browser can compare it again after decryption.
+        const originalHash = readOptionalSha256(req.body && req.body.originalSha256);
+
+        if (!originalHash.ok) {
+            await removeUploadedTempFile(tempPath);
+            return res.status(400).json({ message: originalHash.message });
+        }
+
+        // SHA-256 of the encrypted bytes, computed here from the file the
+        // server actually received. The browser never sends this value, so it
+        // is the trusted baseline for every later download.
+        const encryptedSha256 = await sha256File(req.file.path);
+
         // Hand the already-validated encrypted container to the storage driver:
         // a move into the storage folder on disk, or an upload to the private
         // bucket. Only these encrypted bytes are ever stored.
@@ -79,6 +98,8 @@ async function uploadFile(req, res, next) {
                 fileSize: metadata.values.fileSize,
                 encryptedFileSize: req.file.size,
                 mimeType: metadata.values.mimeType,
+                encryptedSha256,
+                originalSha256: originalHash.value,
                 uploadDate: new Date()
             });
         } catch (error) {
@@ -235,6 +256,30 @@ async function downloadFile(req, res, next) {
             });
         }
 
+        // Integrity check before a single byte is sent.
+        //
+        // The hash is recomputed from the bytes as they are stored right now
+        // and compared with the hash saved when the file was uploaded. A
+        // mismatch means the stored object was corrupted or replaced, so the
+        // download is refused instead of handing over damaged bytes.
+        //
+        // Records created before this feature have no saved hash. They stay
+        // downloadable, and the browser is told the file is "unverified".
+        const actualSha256 = await hashStoredFile(record.storedName);
+        const hasStoredHash = Boolean(record.encryptedSha256);
+
+        if (hasStoredHash && !sha256Equals(actualSha256, record.encryptedSha256)) {
+            return res.status(500).json({
+                message:
+                    "The stored file failed its SHA-256 integrity check, so it was not downloaded. It may have been corrupted or modified in storage."
+            });
+        }
+
+        // The browser reads these to repeat the check on the bytes it received
+        // and to know whether a stored baseline existed at all.
+        res.set("X-Content-SHA256", actualSha256);
+        res.set("X-Integrity-Status", hasStoredHash ? "verified" : "unverified");
+
         // Recorded before the bytes are streamed: the download has already
         // passed every ownership and storage check at this point.
         await recordActivity({
@@ -278,6 +323,14 @@ async function deleteFile(req, res, next) {
         await removeStoredFile(record.storedName);
 
         await File.deleteOne({ _id: record._id, userId: req.userId });
+
+        // Sharing (Phase 6): every grant now points at bytes that no longer
+        // exist. Revoking instead of deleting keeps the sender's history, and
+        // it takes the file out of every recipient list and download path.
+        await Share.updateMany(
+            { fileId: record._id, status: "active" },
+            { $set: { status: "revoked", revokedAt: new Date() } }
+        );
 
         await recordActivity({
             userId: req.userId,

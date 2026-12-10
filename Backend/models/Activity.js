@@ -8,7 +8,8 @@ const mongoose = require("mongoose");
  * was shown in the UI, and when. It never stores the encryption password, the
  * file contents, the encryption key, or the stored (on-disk) file name.
  */
-const ACTIVITY_TYPES = ["upload", "download", "delete"];
+// "revoke" (Phase 6) records that the owner ended someone's access to a file.
+const ACTIVITY_TYPES = ["upload", "download", "delete", "revoke"];
 
 const activitySchema = new mongoose.Schema(
     {

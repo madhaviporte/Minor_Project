@@ -8,6 +8,8 @@ const authRoutes = require("./routes/authRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const activityRoutes = require("./routes/activityRoutes");
 const keyRoutes = require("./routes/keyRoutes");
+const userRoutes = require("./routes/userRoutes");
+const shareRoutes = require("./routes/shareRoutes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 const { verifyOrigin } = require("./middleware/originCheck");
 const { getStorageDriverName } = require("./services/storageService");
@@ -51,7 +53,14 @@ function createApp() {
                 return callback(null, false);
             },
             credentials: true,
-            methods: ["GET", "POST", "DELETE", "OPTIONS"]
+            methods: ["GET", "POST", "DELETE", "OPTIONS"],
+            // The browser needs to read these on a download: the SHA-256 of the
+            // bytes the server sent, the integrity result, and the file name.
+            exposedHeaders: [
+                "X-Content-SHA256",
+                "X-Integrity-Status",
+                "Content-Disposition"
+            ]
         })
     );
 
@@ -77,6 +86,10 @@ function createApp() {
     app.use("/api/files", fileRoutes);
     app.use("/api/activities", activityRoutes);
     app.use("/api/keys", keyRoutes);
+    // Recipient lookup for sharing. Returns public key material only.
+    app.use("/api/users", userRoutes);
+    // File sharing (Phase 6). The stored envelope is never returned to owners.
+    app.use("/api/shares", shareRoutes);
 
     // JSON responses for unknown routes and for all errors (including Multer).
     app.use(notFound);
