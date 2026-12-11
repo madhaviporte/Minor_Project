@@ -44,7 +44,14 @@ async function start() {
         console.log(
             `Cookie: sameSite=${config.cookie.sameSite}, secure=${config.cookie.secure}`
         );
-        console.log(`Encrypted file storage: ${config.storageDir}`);
+        // Print the driver that is really active. The local folder matters
+        // only when the local driver is selected; with S3 the files live in
+        // the bucket, so printing that path would be misleading.
+        console.log(`Encrypted file storage driver: ${config.storageDriver}`);
+
+        if (config.storageDriver === "local") {
+            console.log(`Local uploads folder: ${config.storageDir}`);
+        }
     });
 
     async function shutdown(signal) {

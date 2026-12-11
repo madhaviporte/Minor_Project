@@ -19,6 +19,7 @@ const originalEnv = {
     NODE_ENV: process.env.NODE_ENV,
     JWT_SECRET: process.env.JWT_SECRET,
     STORAGE_DIR: process.env.STORAGE_DIR,
+    STORAGE_DRIVER: process.env.STORAGE_DRIVER,
     CLIENT_ORIGIN: process.env.CLIENT_ORIGIN,
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID
 };
@@ -26,6 +27,13 @@ const originalEnv = {
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-jwt-secret-with-at-least-thirty-two-characters";
 process.env.STORAGE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "sfs-test-"));
+
+// Tests must never depend on the machine's Backend/.env. Without this line a
+// developer with STORAGE_DRIVER=s3 in .env would send test uploads to a real
+// bucket, while the tests look for the files in STORAGE_DIR and fail.
+// A test file that wants the S3 driver sets process.env.STORAGE_DRIVER = "s3"
+// itself before it loads this module, so that value is kept here.
+process.env.STORAGE_DRIVER = process.env.STORAGE_DRIVER || "local";
 process.env.CLIENT_ORIGIN = "http://localhost:5173";
 
 // config/env.js loads Backend/.env, so a developer's local GOOGLE_CLIENT_ID
