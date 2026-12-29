@@ -1598,6 +1598,13 @@ p {
     /* No box of our own - only Google's button is visible, so the page
        background shows around its rounded corners. */
     background: transparent;
+
+    /* On some sites Google puts the button in a frame with a white page
+       behind it, and the frame is a few pixels larger than the medium pill
+       button on all sides. The wrapper already hides that extra edge. A
+       pill clip on the wrapper follows the button's own round corners, so
+       no white square shows in dark mode. The button itself is not cut. */
+    border-radius: 999px;
 }
 
 /* Tell the browser which colour scheme this area uses. Google's button
