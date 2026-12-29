@@ -7,6 +7,11 @@ import { useEffect, useRef, useState } from "react";
  * and no code on this origin that touches a secret). The script gives the page
  * an ID token, which is passed straight to the backend for verification.
  *
+ * Google draws the button itself. This is the only supported way to start the
+ * ID token flow, so this component does not draw a custom button. Google shows
+ * profile details (name, email, picture) only on "large" buttons. A "medium"
+ * button never shows them, so the label always stays "Continue with Google".
+ *
  * The client ID comes from VITE_GOOGLE_CLIENT_ID. It is public by design: it
  * identifies the application, it is not a credential. When it is missing the
  * button is not rendered at all, and the email/password form keeps working.
@@ -46,9 +51,14 @@ function loadGoogleScript() {
     });
 }
 
+function currentTheme() {
+    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
 function GoogleSignInButton({ onCredential, onError, text = "continue_with" }) {
     const containerRef = useRef(null);
     const [failed, setFailed] = useState(false);
+    const [theme, setTheme] = useState(currentTheme);
 
     // The callbacks are kept in refs so the script is initialised only once,
     // even though the parent re-renders while a form is being submitted.
@@ -60,12 +70,25 @@ function GoogleSignInButton({ onCredential, onError, text = "continue_with" }) {
         errorRef.current = onError;
     }, [onCredential, onError]);
 
+    // Follow the page theme (the theme toggle changes the data-theme attribute).
+    useEffect(() => {
+        const observer = new MutationObserver(() => setTheme(currentTheme()));
+
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-theme"]
+        });
+
+        return () => observer.disconnect();
+    }, []);
+
     useEffect(() => {
         if (!CLIENT_ID) {
             return undefined;
         }
 
         let cancelled = false;
+        let resizeObserver;
 
         loadGoogleScript()
             .then(() => {
@@ -77,6 +100,8 @@ function GoogleSignInButton({ onCredential, onError, text = "continue_with" }) {
                 ) {
                     return;
                 }
+
+                const container = containerRef.current;
 
                 window.google.accounts.id.initialize({
                     client_id: CLIENT_ID,
@@ -90,15 +115,43 @@ function GoogleSignInButton({ onCredential, onError, text = "continue_with" }) {
                     }
                 });
 
-                window.google.accounts.id.renderButton(containerRef.current, {
-                    type: "standard",
-                    theme: "outline",
-                    size: "large",
-                    shape: "pill",
-                    text,
-                    logo_alignment: "left",
-                    width: Math.min(containerRef.current.clientWidth || 320, 400)
-                });
+                let lastWidth = 0;
+
+                // Google draws the button at one fixed width, so draw it again
+                // when the container size changes (phone turn, window resize).
+                function drawButton() {
+                    const width = Math.min(
+                        Math.max(container.clientWidth || 320, 200),
+                        400
+                    );
+
+                    if (width === lastWidth) {
+                        return;
+                    }
+
+                    lastWidth = width;
+
+                    // Remove the old button before drawing the new one.
+                    container.replaceChildren();
+
+                    window.google.accounts.id.renderButton(container, {
+                        type: "standard",
+                        theme: theme === "dark" ? "outline_dark" : "outline",
+                        // "medium" keeps Google from showing account details here.
+                        size: "medium",
+                        shape: "pill",
+                        text,
+                        logo_alignment: "left",
+                        width
+                    });
+                }
+
+                drawButton();
+
+                if (typeof ResizeObserver !== "undefined") {
+                    resizeObserver = new ResizeObserver(drawButton);
+                    resizeObserver.observe(container);
+                }
             })
             .catch(() => {
                 if (!cancelled) {
@@ -108,8 +161,12 @@ function GoogleSignInButton({ onCredential, onError, text = "continue_with" }) {
 
         return () => {
             cancelled = true;
+
+            if (resizeObserver) {
+                resizeObserver.disconnect();
+            }
         };
-    }, [text]);
+    }, [text, theme]);
 
     if (!CLIENT_ID) {
         return null;

@@ -83,7 +83,7 @@ function OutgoingShares({ refreshToken = 0 }) {
                     <Icon name="user" size={15} />
                 </span>
                 <div className="panel-heading-text">
-                    <h2>Outgoing shares</h2>
+                    <h2>Files Shared By Me</h2>
                     <p className="hint">
                         Files you have shared with other accounts. Revoke a share to
                         stop further downloads.

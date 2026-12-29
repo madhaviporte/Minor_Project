@@ -36,7 +36,7 @@ function SettingsPage() {
 
             <div className="settings-grid">
                 <section className="settings-card">
-                    <h2>Account</h2>
+                    <h2>Account Details</h2>
 
                     <dl className="detail-list">
                         <div className="detail-row">

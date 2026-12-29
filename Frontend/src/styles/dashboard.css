@@ -505,6 +505,31 @@ html[data-theme="dark"] .side-link-active {
 
 /* ---------- upload area ---------- */
 
+/* The upload card already sits inside a page card, so drop the extra frame. */
+.panel .operation-panel {
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+/* Security note under the file picker: a soft blue strip, also in dark mode. */
+.tab-panel > .hint {
+    padding: 11px 13px;
+    font-size: 0.82rem;
+    color: var(--info-fg);
+    background: var(--info-bg);
+    border: 1px solid var(--info-border);
+    border-radius: var(--radius-sm);
+}
+
+.tab-panel > .hint .icon {
+    display: inline-block;
+    margin-right: 6px;
+    vertical-align: -2px;
+    color: var(--blue-600);
+}
+
 .dropzone {
     border: 1.5px dashed var(--border-strong);
     border-radius: var(--radius);
@@ -605,6 +630,17 @@ html[data-theme="dark"] .side-link-active {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 16px;
+}
+
+@media (min-width: 900px) {
+    /* Account Details and Appearance side by side; Session full width below. */
+    .settings-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .settings-grid .settings-card:last-child {
+        grid-column: 1 / -1;
+    }
 }
 
 .settings-card {

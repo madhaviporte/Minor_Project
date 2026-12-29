@@ -69,7 +69,7 @@ function SharedWithMe() {
                         <Icon name="user" size={15} />
                     </span>
                     <div className="panel-heading-text">
-                        <h2>Received files</h2>
+                        <h2>Files Shared With Me</h2>
                         <p className="hint">
                             Only active shares are listed. A sender can revoke a share
                             at any time.

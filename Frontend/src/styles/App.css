@@ -976,6 +976,7 @@ p {
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
+    text-decoration: none;
 
     color: var(--ink-soft);
     background: var(--surface);
@@ -1590,7 +1591,9 @@ p {
 .google-signin {
     display: flex;
     justify-content: center;
-    min-height: 40px;
+    max-width: 100%;
+    min-height: 32px;
+    overflow: hidden;
 }
 
 .auth-switch {
@@ -2447,6 +2450,29 @@ body {
     max-width: 460px;
 }
 
+/*
+ * The locked card shows a details box (fingerprint, algorithm, created date).
+ * On wide screens, put the details on the left and the password form on the
+ * right. The create-key form has no details box, so it stays one column.
+ */
+@media (min-width: 900px) {
+    .vault-form:has(.vault-details) {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: start;
+        gap: 14px 24px;
+        max-width: none;
+    }
+
+    .vault-form:has(.vault-details) .vault-details {
+        grid-column: 1;
+        grid-row: 1 / span 3;
+    }
+
+    .vault-form:has(.vault-details) > *:not(.vault-details) {
+        grid-column: 2;
+    }
+}
+
 .vault-details {
     display: grid;
     gap: 8px;
@@ -2458,11 +2484,10 @@ body {
     border-radius: var(--radius-sm);
 }
 
+/* Each label sits above its value, so all three rows line up on the left. */
 .vault-detail {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 10px;
+    display: grid;
+    gap: 3px;
     min-width: 0;
 }
 
