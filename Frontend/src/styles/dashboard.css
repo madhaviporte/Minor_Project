@@ -729,16 +729,31 @@ html[data-theme="dark"] .side-link-active {
 }
 
 @media (min-width: 1200px) {
+    .file-item-actions {
+        justify-content: flex-end;
+    }
+
+    .dashboard-split {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+        align-items: start;
+    }
+}
+
+/*
+ * The five-column table needs enough width for the four action buttons on one
+ * line. Below this width the stacked file rows above are used instead.
+ */
+@media (min-width: 1360px) {
     .file-table-head {
         display: grid;
         grid-template-columns:
-            minmax(0, 1.7fr) minmax(0, 1.05fr) 92px 168px 336px;
+            minmax(0, 1.7fr) minmax(0, 0.9fr) 84px 150px 384px;
         gap: 12px;
     }
 
     .file-item:has(.file-cell-name) {
         grid-template-columns:
-            minmax(0, 1.7fr) minmax(0, 1.05fr) 92px 168px 336px;
+            minmax(0, 1.7fr) minmax(0, 0.9fr) 84px 150px 384px;
         grid-template-areas: none;
         gap: 12px;
     }
@@ -755,13 +770,10 @@ html[data-theme="dark"] .side-link-active {
         justify-self: start;
     }
 
-    .file-item-actions {
-        justify-content: flex-end;
-    }
-
-    .dashboard-split {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-        align-items: start;
+    /* Let the four buttons fit the column instead of wrapping. */
+    .file-item:has(.file-cell-name) .file-item-actions .btn {
+        min-width: 0;
+        padding: 7px 10px;
     }
 }
 

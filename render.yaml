@@ -8,8 +8,9 @@
 # paid instance type; mount it at /var/data and set STORAGE_DIR=/var/data/uploads
 # (the disk block below is commented out because it does not work on the free plan).
 #
-# The code already reads STORAGE_DIR from the environment, so moving to object
-# storage later only means changing the storage service.
+# The backend supports two storage drivers: local disk (STORAGE_DRIVER=local,
+# the default in this file) and AWS S3 (STORAGE_DRIVER=s3). The deployed service
+# uses AWS S3; its storage settings are set in the Render dashboard, not here.
 
 services:
   - type: web
@@ -55,8 +56,10 @@ services:
       - key: COOKIE_SECURE
         value: "true"
 
-      # Encrypted file storage. Uncomment to keep the bytes in a private S3
-      # bucket instead of this machine's temporary disk.
+      # Encrypted file storage. These S3 settings stay commented out so this
+      # file does not override the values set in the Render dashboard, where
+      # the deployed service selects STORAGE_DRIVER=s3. Without them the
+      # backend falls back to local disk, which is temporary on free plans.
       #
       # Credentials are deliberately absent: attach an IAM role where possible,
       # otherwise add AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY as dashboard

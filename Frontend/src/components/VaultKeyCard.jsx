@@ -56,8 +56,11 @@ function KeyDetail({ label, value, mono }) {
  * Key pair card (Phase 2A).
  *
  * Shows one of four states: checking, no keys yet, locked, or unlocked.
- * In this phase it is informational only - uploads and downloads keep using
- * their own file password and are not blocked by the key state.
+ * When the account has a key pair, normal "Encrypt & upload" writes SFS2
+ * hybrid files with the public key, even while the vault is locked. Decrypt
+ * and Share ask for the vault password to unlock the private key for that one
+ * operation. Password-based SFS1 uploads and the portable "Encrypt & download
+ * copy" action are not blocked by the key state.
  *
  * The vault password stays in this component's state and is used only by
  * keyEncryption.js. It is never passed to the API.
