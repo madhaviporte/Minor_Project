@@ -55,7 +55,8 @@ function FileManager({
     onSummary,
     onActivity,
     compact = false,
-    viewAllTo = ""
+    viewAllTo = "",
+    initialSearch = ""
 }) {
     const [files, setFiles] = useState([]);
     const [pagination, setPagination] = useState({
@@ -67,8 +68,9 @@ function FileManager({
     const [error, setError] = useState("");
     const [status, setStatus] = useState({ message: "", type: "info" });
 
-    const [search, setSearch] = useState("");
-    const [query, setQuery] = useState("");
+    // The top bar search opens this list with the term already applied.
+    const [search, setSearch] = useState(initialSearch);
+    const [query, setQuery] = useState(initialSearch);
     const [sortValue, setSortValue] = useState("uploadDate:desc");
     const [typeFilter, setTypeFilter] = useState("");
     const [page, setPage] = useState(1);
@@ -81,7 +83,7 @@ function FileManager({
     // The search text that is currently applied. Used so the debounce below
     // only reloads when the search really changed - setting loading on mount
     // would leave the list stuck on "Loading" when no request follows.
-    const appliedSearch = useRef("");
+    const appliedSearch = useRef(initialSearch);
 
     // Keep the callback in a ref so the data effect does not re-run when the
     // parent passes a new function.
@@ -382,47 +384,37 @@ function FileManager({
                 <>
                     <p className="list-count">{countLabel}</p>
 
-                    <ul className="file-list">
+                    {!compact && (
+                        <div className="file-table-head" aria-hidden="true">
+                            <span>Name</span>
+                            <span>Type</span>
+                            <span>Size</span>
+                            <span>Uploaded</span>
+                            <span>Actions</span>
+                        </div>
+                    )}
+
+                    <ul
+                        className={
+                            compact ? "file-list file-list-compact" : "file-list"
+                        }
+                    >
                         {files.map((file) => {
                             const fileType = describeFileType({ name: file.originalName });
 
                             return (
                                 <li key={file.fileId} className="file-item">
-                                    <span className="file-item-icon">
-                                        <Icon name={fileType.icon} size={16} />
-                                    </span>
-
-                                    <div className="file-info">
-                                        <span className="file-name" title={file.originalName}>
-                                            {file.originalName}
+                                    <div className="file-cell-name">
+                                        <span className="file-item-icon">
+                                            <Icon name={fileType.icon} size={16} />
                                         </span>
-                                        <span className="file-meta-row">
-                                            <span className="file-meta">
-                                                {fileType.label}
-                                            </span>
+
+                                        <div className="file-info">
                                             <span
-                                                className="file-meta-dot"
-                                                aria-hidden="true"
+                                                className="file-name"
+                                                title={file.originalName}
                                             >
-                                                &middot;
-                                            </span>
-                                            <span className="file-meta">
-                                                {formatFileSize(file.fileSize)}
-                                            </span>
-                                            <span
-                                                className="file-meta-dot"
-                                                aria-hidden="true"
-                                            >
-                                                &middot;
-                                            </span>
-                                            <span className="file-meta">
-                                                {formatUploadDate(file.uploadDate)}
-                                            </span>
-                                            <span
-                                                className="file-meta-dot"
-                                                aria-hidden="true"
-                                            >
-                                                &middot;
+                                                {file.originalName}
                                             </span>
                                             <span
                                                 className="file-meta"
@@ -438,8 +430,18 @@ function FileManager({
                                                       )}`
                                                     : "SHA-256 not recorded"}
                                             </span>
-                                        </span>
+                                        </div>
                                     </div>
+
+                                    <span className="file-col-type">
+                                        {fileType.label}
+                                    </span>
+                                    <span className="file-col-size">
+                                        {formatFileSize(file.fileSize)}
+                                    </span>
+                                    <span className="file-col-date">
+                                        {formatUploadDate(file.uploadDate)}
+                                    </span>
 
                                     <div className="file-item-actions">
                                         <button

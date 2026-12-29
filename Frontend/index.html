@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Secure File Storage</title>
+    <title>SecureVault</title>
     <script>
       // Apply the saved theme before the page paints, so switching themes
-      // never flashes the wrong background on load. Dark is the default.
+      // never flashes the wrong background on load. Light is the default.
       (function () {
-        var theme = "dark";
+        var theme = "light";
         try {
-          theme = localStorage.getItem("sfs-theme") === "light" ? "light" : "dark";
+          theme = localStorage.getItem("sfs-theme") === "dark" ? "dark" : "light";
         } catch (error) {
-          theme = "dark";
+          theme = "light";
         }
         document.documentElement.dataset.theme = theme;
       })();

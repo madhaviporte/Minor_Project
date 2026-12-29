@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import Icon from "../components/Icon";
+import OutgoingShares from "../components/OutgoingShares";
 import SharedFileDialog from "../components/SharedFileDialog";
 import { formatFileSize } from "../utils/formatFileSize";
 import { incomingShareRow } from "../utils/shareFlow";
@@ -52,12 +53,13 @@ function SharedWithMe() {
     return (
         <>
             <section className="page-head">
-                <h1>Shared With Me</h1>
+                <h1>Shared files</h1>
                 <p>
-                    Files other accounts shared with you. Each one stays encrypted on
-                    the server. <strong>Decrypt &amp; download</strong> checks the
-                    hashes, opens the share key with your private key, and saves the
-                    original file only if every check passes.
+                    Files other accounts shared with you, and files you shared with
+                    them. Each one stays encrypted on the server.{" "}
+                    <strong>Decrypt &amp; download</strong> checks the hashes, opens
+                    the share key with your private key, and saves the original file
+                    only if every check passes.
                 </p>
             </section>
 
@@ -67,7 +69,7 @@ function SharedWithMe() {
                         <Icon name="user" size={15} />
                     </span>
                     <div className="panel-heading-text">
-                        <h2>Incoming shares</h2>
+                        <h2>Received files</h2>
                         <p className="hint">
                             Only active shares are listed. A sender can revoke a share
                             at any time.
@@ -205,6 +207,8 @@ function SharedWithMe() {
                     onDone={(message) => setStatus({ type: "success", message })}
                 />
             )}
+
+            <OutgoingShares />
         </>
     );
 }

@@ -39,7 +39,7 @@ function AuthCard({ title, subtitle, children, footer }) {
                             <Icon name="shield" size={18} />
                         </span>
                         <div className="brand-text">
-                            <strong>Secure File Storage</strong>
+                            <strong>SecureVault</strong>
                             <small>Encrypted in your browser</small>
                         </div>
                     </div>
@@ -79,7 +79,7 @@ function AuthCard({ title, subtitle, children, footer }) {
                             <Icon name="shield" size={18} />
                         </span>
                         <div className="brand-text">
-                            <strong>Secure File Storage</strong>
+                            <strong>SecureVault</strong>
                             <small>Encrypted in your browser</small>
                         </div>
                     </div>

@@ -16,8 +16,8 @@ function readSavedTheme() {
         // system preference below is a fine fallback.
     }
 
-    // Dark is the default theme; the switch stores an explicit choice.
-    return "dark";
+    // Light is the default theme; the switch stores an explicit choice.
+    return "light";
 }
 
 /**

@@ -8,7 +8,10 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
 import FilesPage from "./pages/FilesPage";
+import UploadPage from "./pages/UploadPage";
 import SharedWithMe from "./pages/SharedWithMe";
+import SecurityPage from "./pages/SecurityPage";
+import SettingsPage from "./pages/SettingsPage";
 import NotFound from "./pages/NotFound";
 
 /**
@@ -48,10 +51,34 @@ function App() {
                                 }
                             />
                             <Route
+                                path="/upload"
+                                element={
+                                    <ProtectedRoute>
+                                        <UploadPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route
                                 path="/shared"
                                 element={
                                     <ProtectedRoute>
                                         <SharedWithMe />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route
+                                path="/security"
+                                element={
+                                    <ProtectedRoute>
+                                        <SecurityPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            <Route
+                                path="/settings"
+                                element={
+                                    <ProtectedRoute>
+                                        <SettingsPage />
                                     </ProtectedRoute>
                                 }
                             />
