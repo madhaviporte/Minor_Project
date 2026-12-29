@@ -1594,6 +1594,16 @@ p {
     max-width: 100%;
     min-height: 32px;
     overflow: hidden;
+
+    /* No box of our own - only Google's button is visible, so the page
+       background shows around its rounded corners. */
+    background: transparent;
+}
+
+/* Tell the browser which colour scheme this area uses. Google's button
+   follows it, so its corner area matches the page and no white box shows. */
+:root[data-theme="dark"] .google-signin {
+    color-scheme: dark;
 }
 
 .auth-switch {
